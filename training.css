@@ -1,0 +1,21 @@
+.training-screen { max-width: 1120px; margin: 20px auto 65px; padding: 0 26px; }
+.training-screen.hidden { display: none; }
+.training-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
+.training-label { color: #368456; font-size: 11px; font-weight: 800; letter-spacing: .7px; }
+.training-header h2 { font: 700 30px 'Space Grotesk', sans-serif; letter-spacing: -1px; margin: 4px 0; }
+.training-header p { margin: 0; color: #738078; font-size: 13px; }
+.training-board { padding: 17px; background: white; border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 12px 35px #26392a0d; }
+#trainingCanvas { width: 100%; height: auto; display: block; border-radius: 14px; touch-action: none; background: #14231d; cursor: crosshair; }
+.training-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding-top: 15px; }
+.training-controls { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.training-controls button { border: 1px solid #dce5dc; background: #f6f9f4; border-radius: 10px; padding: 10px 13px; color: #34483a; font: 700 13px 'DM Sans', sans-serif; cursor: pointer; touch-action: none; }
+.training-controls button.selected, .training-controls button:active { background: #dff6e7; border-color: #52bc7d; color: #216a3e; }
+.training-help { font-size: 12px; color: #738078; line-height: 1.6; margin: 13px 2px 0; }
+.training-status { min-height: 20px; color: #318353; font-size: 13px; font-weight: 700; }
+@media (max-width: 700px) {
+  .training-screen { padding: 0 12px; margin-top: 8px; }
+  .training-header { flex-wrap: wrap; }
+  .training-header h2 { font-size: 23px; }
+  .training-board { padding: 8px; border-radius: 15px; }
+  .training-controls button { padding: 10px; }
+}
