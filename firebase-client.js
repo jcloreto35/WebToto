@@ -132,6 +132,8 @@ function showView(id) {
   document.querySelectorAll(".flow-screen").forEach(view => view.classList.add("hidden"));
   document.querySelector(".wrap").style.display = id ? "none" : "";
   if (id) document.getElementById(id).classList.remove("hidden");
+  if (id === "gameView") window.enterMatchViewport(false);
+  else if (document.body.classList.contains("match-mode")) window.leaveMatchViewport();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function renderSlots() {
@@ -281,6 +283,7 @@ async function joinRoom(id) {
 async function startMatch() {
   if (!currentRoom || currentRoom.ownerUid !== signedInUser.uid) return;
   if (Object.keys(currentRoom.players || {}).length < currentRoom.maxPlayers) return toast("Aguarde todos os jogadores.");
+  window.requestMatchFullscreen();
   try {
     await roomsRef.child(currentRoomId).update({ status: "playing", startedAt: firebase.database.ServerValue.TIMESTAMP, score: { blue: 0, red: 0 }, state: { x: 450, y: 255, vx: 3.1, vy: 1.7, rods } });
   } catch (error) { showFirebaseError(error); }

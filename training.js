@@ -190,6 +190,7 @@
   }
   window.startTraining = () => {
     if (active) return;
+    window.enterMatchViewport(true);
     active = true; document.querySelector(".wrap").style.display = "none";
     document.querySelectorAll(".flow-screen").forEach(el => el.classList.add("hidden"));
     view.classList.remove("hidden"); reset(); lastTime = 0; keys.clear();
@@ -198,6 +199,7 @@
   window.exitTraining = () => {
     active = false; cancelAnimationFrame(frame); keys.clear(); dragging = false;
     view.classList.add("hidden"); document.querySelector(".wrap").style.display = "";
+    window.leaveMatchViewport();
     window.scrollTo(0, 0);
   };
   document.getElementById("trainingReset").onclick = reset;
@@ -230,6 +232,9 @@
   window.addEventListener("blur", () => keys.clear());
   function point(event) {
     const rect = canvas.getBoundingClientRect();
+    if (window.isMatchViewportRotated()) {
+      return { x: (event.clientY - rect.top) * W / rect.height, y: (rect.right - event.clientX) * H / rect.width };
+    }
     return { x: (event.clientX - rect.left) * W / rect.width, y: (event.clientY - rect.top) * H / rect.height };
   }
   canvas.addEventListener("pointerdown", event => {
