@@ -6,7 +6,7 @@
         ".write": "auth != null && ((!data.exists() && newData.child('ownerUid').val() === auth.uid) || (data.exists() && data.child('ownerUid').val() === auth.uid))",
         "players": {
           "$slot": {
-            ".write": "auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid && root.child('rooms').child($roomId).child('status').val() === 'waiting' && (!root.child('rooms').child($roomId).child('passwordRequired').val() || root.child('passwordProofs').child($roomId).child(auth.uid).child('hash').val() === root.child('roomSecrets').child($roomId).child('passwordHash').val())) || (data.child('uid').val() === auth.uid && !newData.exists()))",
+            ".write": "auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid && root.child('rooms').child($roomId).child('status').val() === 'waiting' && (root.child('rooms').child($roomId).child('passwordRequired').val() === false || (root.child('rooms').child($roomId).child('passwordRequired').val() === true && root.child('roomSecrets').child($roomId).child('passwordHash').isString() && root.child('passwordProofs').child($roomId).child(auth.uid).child('hash').val() === root.child('roomSecrets').child($roomId).child('passwordHash').val()))) || (data.child('uid').val() === auth.uid && !newData.exists()))",
             ".validate": "!newData.exists() || newData.hasChildren(['uid', 'name', 'team', 'joinedAt'])"
           }
         },

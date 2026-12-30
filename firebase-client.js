@@ -1,4 +1,8 @@
 /* Firebase room and match client for WebToto. */
+if (typeof firebase === "undefined") {
+  document.getElementById("connectionBadge").textContent = "● Firebase indisponível";
+  window.roomFeedback("Não foi possível carregar o Firebase. Confira a conexão e recarregue a página.");
+} else {
 const firebaseConfig = {
   apiKey: "AIzaSyCpoucZiSW6ePeVwz1-3lNE2v6FtcZuvbc",
   authDomain: "webtoto-df9e4.firebaseapp.com",
@@ -21,6 +25,11 @@ let roomsCache = [];
 let gameLoopStarted = false;
 let lastStateWrite = 0;
 let currentSlot = 0;
+let roomsReadable = false;
+let databaseConnected = false;
+let authAttempted = false;
+let connectionProblem = "";
+let connectionAction = null;
 
 let t, currentRoom = null, currentRoomId = null;
 let blue = 0, red = 0, raf = null;
@@ -52,15 +61,25 @@ function playerName() {
 }
 
 function startFirebase() {
+  database.ref(".info/connected").on("value", snapshot => {
+    databaseConnected = snapshot.val() === true;
+    if (signedInUser && roomsReadable) setConnection(databaseConnected ? "Conectado" : "Sem conexão", databaseConnected);
+  });
   auth.onAuthStateChanged(user => {
     if (!user) {
-      auth.signInAnonymously().catch(showFirebaseError);
+      if (!authAttempted) {
+        authAttempted = true;
+        auth.signInAnonymously().catch(showFirebaseError);
+      }
       return;
     }
     signedInUser = user;
-    setConnection("Conectado", true);
-    document.getElementById("createRoomBtn").disabled = false;
     roomsRef.on("value", snapshot => {
+      roomsReadable = true;
+      connectionProblem = "";
+      connectionAction = null;
+      window.roomFeedback();
+      setConnection(databaseConnected ? "Conectado" : "Sem conexão", databaseConnected);
       const raw = snapshot.val() || {};
       roomsCache = Object.entries(raw)
         .map(([id, room]) => ({ ...room, id }))
@@ -73,17 +92,25 @@ function startFirebase() {
 
 function showFirebaseError(error) {
   console.error("Firebase:", error);
-  const code = error?.code || "";
-  if (code.includes("operation-not-allowed")) {
+  const code = (error?.code || "").toLowerCase().replaceAll("_", "-");
+  connectionAction = null;
+  if (code.includes("configuration-not-found")) {
+    setConnection("Ative Authentication");
+    connectionProblem = "No Firebase Console, abra Authentication, clique em Começar e habilite o provedor Anônimo em Método de login.";
+    connectionAction = { url: "https://console.firebase.google.com/project/webtoto-df9e4/authentication", label: "Abrir Authentication" };
+  } else if (code.includes("operation-not-allowed")) {
     setConnection("Ative login anônimo", false);
-    toast("No Firebase, habilite Authentication → Anonymous.");
+    connectionProblem = "Habilite o provedor Anônimo em Firebase Console, Authentication, Método de login.";
+    connectionAction = { url: "https://console.firebase.google.com/project/webtoto-df9e4/authentication", label: "Abrir Authentication" };
   } else if (code.includes("permission-denied")) {
     setConnection("Regras do banco pendentes", false);
-    toast("Publique as regras de database.rules.json no Realtime Database.");
+    connectionProblem = "Publique o conteúdo de database.rules.json em Realtime Database, na aba Regras.";
+    connectionAction = { url: "https://console.firebase.google.com/project/webtoto-df9e4/database", label: "Abrir Realtime Database" };
   } else {
     setConnection("Falha na conexão", false);
-    toast("Não foi possível conectar ao Firebase. Confira a conexão e as configurações.");
+    connectionProblem = "Não foi possível conectar ao Firebase. Confira a conexão e as configurações do projeto.";
   }
+  window.roomFeedback(connectionProblem, "error", connectionAction);
 }
 
 function drawRooms() {
@@ -123,11 +150,6 @@ function drawRooms() {
   });
 }
 
-function openModal() {
-  document.getElementById("modalback").classList.add("open");
-  setTimeout(() => document.getElementById("roomName").focus(), 80);
-}
-function closeModal() { document.getElementById("modalback").classList.remove("open"); }
 function showView(id) {
   document.querySelectorAll(".flow-screen").forEach(view => view.classList.add("hidden"));
   document.querySelector(".wrap").style.display = id ? "none" : "";
@@ -210,8 +232,8 @@ function watchRoom(id) {
   }, showFirebaseError);
 }
 
-function enterLobby(id) {
-  const room = roomsCache.find(item => item.id === id);
+function enterLobby(id, createdRoom = null) {
+  const room = createdRoom || roomsCache.find(item => item.id === id);
   if (!room) return toast("A sala não está mais disponível.");
   document.getElementById("waitingName").textContent = room.name;
   document.getElementById("roomCode").textContent = id.slice(-6).toUpperCase();
@@ -227,27 +249,33 @@ async function hashPassword(salt, password) {
 
 async function createRoom(event) {
   event.preventDefault();
-  if (!signedInUser) return toast("Conectando ao Firebase. Tente de novo em instantes.");
+  if (!signedInUser || !roomsReadable || !databaseConnected) {
+    return window.roomFeedback(connectionProblem || "Aguarde a conexão com o Firebase e tente novamente.", "error", connectionAction);
+  }
   const name = document.getElementById("roomName").value.trim();
+  if (!name) return window.roomFeedback("Digite um nome para a sala.");
   const maxPlayers = Number(document.querySelector('input[name="format"]:checked').value);
   const password = document.getElementById("privateRoom").checked ? document.getElementById("roomPassword").value : "";
   const roomRef = roomsRef.push();
-  const salt = password ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : null;
+  window.roomFeedback();
+  window.roomSubmitting(true);
   try {
+    const salt = password ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : null;
     const passwordHash = password ? await hashPassword(salt, password) : null;
     if (passwordHash) await database.ref(`roomSecrets/${roomRef.key}`).set({ ownerUid: signedInUser.uid, passwordHash });
-    await roomRef.set({
+    const room = {
       name, ownerUid: signedInUser.uid, ownerName: playerName(), maxPlayers,
       status: "waiting", createdAt: firebase.database.ServerValue.TIMESTAMP,
       score: { blue: 0, red: 0 }, passwordSalt: salt, passwordRequired: !!password,
       players: { 0: { uid: signedInUser.uid, name: playerName(), team: "blue", joinedAt: Date.now() } }
-    });
-    closeModal(); event.target.reset(); document.getElementById("passwrap").classList.remove("visible");
-    enterLobby(roomRef.key);
+    };
+    await roomRef.set(room);
+    window.closeModal(); event.target.reset(); document.getElementById("passwrap").classList.remove("visible");
+    enterLobby(roomRef.key, room);
   } catch (error) {
     if (roomRef.key) database.ref(`roomSecrets/${roomRef.key}`).remove().catch(() => {});
     showFirebaseError(error);
-  }
+  } finally { window.roomSubmitting(false); }
 }
 
 async function joinRoom(id) {
@@ -396,10 +424,6 @@ function resetMatch() {
   if (currentRoom.ownerUid === signedInUser.uid && !gameLoopStarted) { gameLoopStarted = true; gameLoop(); }
 }
 
-document.getElementById("privateRoom").addEventListener("change", event => {
-  document.getElementById("passwrap").classList.toggle("visible", event.target.checked);
-  document.getElementById("roomPassword").required = event.target.checked;
-});
 document.getElementById("roomSearch").addEventListener("input", drawRooms);
 document.getElementById("createForm").addEventListener("submit", createRoom);
 document.getElementById("startBtn").onclick = startMatch;
@@ -412,5 +436,8 @@ mobileControls.className = "mobile-controls";
   mobileControls.appendChild(button);
 });
 document.querySelector(".gamefoot").appendChild(mobileControls);
-document.addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); keyGame(event); });
+document.addEventListener("keydown", keyGame);
+Object.assign(window, { startMatch, backToRooms });
+window.roomClientReady = true;
 startFirebase();
+}
