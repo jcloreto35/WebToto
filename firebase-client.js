@@ -27,6 +27,7 @@ let lastStateWrite = 0;
 let currentSlot = 0;
 let roomsReadable = false;
 let databaseConnected = false;
+let connectionKnown = false;
 let authAttempted = false;
 let connectionProblem = "";
 let connectionAction = null;
@@ -97,6 +98,7 @@ function selectArenaRod(index) {
   selectedArenaRod = index;
   document.querySelectorAll("[data-online-rod]").forEach(button => {
     button.classList.toggle("selected", Number(button.dataset.onlineRod) === index);
+    button.setAttribute("aria-pressed", String(Number(button.dataset.onlineRod) === index));
   });
   drawField();
 }
@@ -135,8 +137,14 @@ function playerName() {
 function startFirebase() {
   database.ref(".info/serverTimeOffset").on("value", snapshot => { serverOffset = Number(snapshot.val()) || 0; });
   database.ref(".info/connected").on("value", snapshot => {
-    databaseConnected = snapshot.val() === true;
+    const connected = snapshot.val();
+    connectionKnown = typeof connected === "boolean";
+    databaseConnected = connected === true;
     if (signedInUser && roomsReadable) setConnection(databaseConnected ? "Conectado" : "Sem conexão", databaseConnected);
+    if (currentRoom?.status === "playing") {
+      if (databaseConnected) updateScore();
+      else document.getElementById("gameMessage").textContent = "Sem conexão com o Firebase. Reconectando…";
+    }
   });
   auth.onAuthStateChanged(user => {
     if (!user) {
@@ -437,6 +445,10 @@ function updateScore() {
 function rodForSlot(slot) { return [1, 7, 3, 6][slot] ?? 1; }
 function sendAction(action, position = null, index = selectedArenaRod ?? rodForSlot(currentSlot)) {
   if (!currentRoom || currentRoom.status !== "playing" || !teamRods[currentSlot % 2].includes(index)) return;
+  if (connectionKnown && !databaseConnected) {
+    document.getElementById("gameMessage").textContent = "Sem conexão com o Firebase. Reconectando…";
+    return;
+  }
   if (currentRoom.ownerUid === signedInUser.uid) {
     applyAction(action, currentSlot, index, position); drawField(); return;
   }
@@ -454,7 +466,10 @@ function sendAction(action, position = null, index = selectedArenaRod ?? rodForS
   if (action !== "kick") input.position = position;
   pendingInputs.push({ ...input, sentAt: networkNow() });
   if (pendingInputs.length > 200) pendingInputs.shift();
-  roomsRef.child(`${currentRoomId}/inputs/${signedInUser.uid}`).set(input).catch(showFirebaseError);
+  roomsRef.child(`${currentRoomId}/inputs/${signedInUser.uid}`).set(input).catch(error => {
+    document.getElementById("gameMessage").textContent = "Não foi possível enviar o toque. Confira a conexão.";
+    showFirebaseError(error);
+  });
   drawField();
 }
 window.moveArenaRod = (index, position) => {
@@ -517,6 +532,10 @@ window.redrawArenaField = drawField;
 function gameLoop(time) {
   if (currentRoom?.ownerUid !== signedInUser?.uid || currentRoom?.status !== "playing") {
     gameLoopStarted = false; return;
+  }
+  if (connectionKnown && !databaseConnected) {
+    lastFrameTime = 0; accumulator = 0;
+    raf = requestAnimationFrame(gameLoop); return;
   }
   const now = Number.isFinite(time) ? time : performance.now();
   const elapsed = lastFrameTime ? Math.min(.1, (now - lastFrameTime) / 1000) : 0;

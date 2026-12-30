@@ -32,6 +32,18 @@
 }
 #gameView .online-tools { margin-top: 5px; }
 #gameView .training-controls button { cursor: pointer; }
+#gameView #fieldCanvas,
+#gameView .training-controls button {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+#gameView .training-controls button.is-pressed {
+  background: #247d4e;
+  color: #fff;
+  border-color: #64d994;
+}
 #gameView .training-controls button.selected {
   background: #dff6e7;
   border-color: #52bc7d;
@@ -106,9 +118,11 @@
     gap: 5px;
   }
   body.match-mode #gameView .training-toolbar { padding: 6px 0; }
+  body.match-mode #gameView .training-toolbar { width: 100%; flex: none; }
   body.match-mode #gameView .training-controls button {
-    min-height: 32px;
-    padding: 5px 8px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 7px 9px;
     border: 1px solid #ffffff45;
     border-radius: 9px;
     background: #10211e;
@@ -128,7 +142,7 @@
   body.match-mode #gameView .online-tools { margin-top: 3px; }
   @media (orientation: portrait) {
     body.match-mode #gameView #fieldCanvas {
-      width: min(100%, calc((100dvh - 200px) * .62));
+      width: min(100%, calc((100dvh - 235px) * .62));
     }
     body.match-mode #gameView [data-move] { font-size: 0; }
     body.match-mode #gameView [data-move="up"]::after { content: "→"; font-size: 16px; }

@@ -106,18 +106,24 @@
     }));
   };
   window.openArenaPlayers = () => openHomeDialog("arenaPlayersDialog");
-  let repeat;
-  function stop() { clearInterval(repeat); repeat = null; }
+  const input = window.WebTotoArenaInput.createRouter(document);
   document.querySelectorAll("[data-online-rod]").forEach(button => {
     button.addEventListener("click", () => window.selectArenaRod?.(Number(button.dataset.onlineRod)));
   });
   document.querySelectorAll("[data-move]").forEach(button => {
-    button.addEventListener("pointerdown", event => {
-      event.preventDefault(); stop(); button.setPointerCapture(event.pointerId);
-      const move = () => window.sendArenaAction?.(button.dataset.move);
-      move(); repeat = setInterval(move, 50);
+    let timer = null, owner = null;
+    const move = () => window.sendArenaAction?.(button.dataset.move);
+    input.bind(button, {
+      start(event) {
+        if (owner !== null) return;
+        owner = event.pointerId; button.classList.add("is-pressed");
+        move(); timer = setInterval(move, 50);
+      },
+      end(event) {
+        if (event.pointerId !== owner) return;
+        clearInterval(timer); timer = null; owner = null; button.classList.remove("is-pressed");
+      }
     });
-    ["pointerup", "pointercancel", "lostpointercapture"].forEach(type => button.addEventListener(type, stop));
   });
   const canvas = document.getElementById("fieldCanvas");
   let drag = null, lastDragSend = 0;
@@ -127,43 +133,47 @@
       ? { x: (event.clientY - rect.top) * 1000 / rect.height, y: (rect.right - event.clientX) * 620 / rect.width }
       : { x: (event.clientX - rect.left) * 1000 / rect.width, y: (event.clientY - rect.top) * 620 / rect.height };
   }
-  canvas.addEventListener("pointerdown", event => {
-    if (!window.moveArenaRod || document.getElementById("gameView").classList.contains("hidden")) return;
-    const point = tablePoint(event);
-    const available = Array.from(document.querySelectorAll("[data-online-rod]"), button => Number(button.dataset.onlineRod));
-    const table = window.WebTotoTable;
-    const index = available.reduce((a, b) => Math.abs(table.rods[a].x - point.x) < Math.abs(table.rods[b].x - point.x) ? a : b);
-    const rod = table.rods[index], spacing = (table.field.bottom - table.field.top) / rod.count;
-    const offset = ((window.getArenaRodPosition(index) ?? 255) - 255) * 620 / 510;
-    let player = 0;
-    for (let j = 1; j < rod.count; j++) {
-      if (Math.abs(table.field.top + spacing * (j + .5) + offset - point.y) <
-          Math.abs(table.field.top + spacing * (player + .5) + offset - point.y)) player = j;
-    }
-    drag = { pointer: event.pointerId, index, base: table.field.top + spacing * (player + .5) };
-    window.selectArenaRod(index);
-    event.preventDefault(); canvas.setPointerCapture(event.pointerId);
-    lastDragSend = 0;
-  });
   function moveDrag(event, force = false) {
     if (!drag || drag.pointer !== event.pointerId) return;
     const now = performance.now();
     if (!force && now - lastDragSend < 50) return;
     lastDragSend = now;
-    const position = 255 + (tablePoint(event).y - drag.base) * 510 / 620;
-    window.moveArenaRod(drag.index, position);
+    window.moveArenaRod?.(drag.index, 255 + (tablePoint(event).y - drag.base) * 510 / 620);
   }
-  canvas.addEventListener("pointermove", event => moveDrag(event));
-  canvas.addEventListener("pointerup", event => { moveDrag(event, true); drag = null; });
-  ["pointercancel", "lostpointercapture"].forEach(type => canvas.addEventListener(type, () => { drag = null; }));
+  input.bind(canvas, {
+    start(event) {
+      if (drag || !window.moveArenaRod || document.getElementById("gameView").classList.contains("hidden")) return;
+      const point = tablePoint(event);
+      const available = Array.from(document.querySelectorAll("[data-online-rod]"), button => Number(button.dataset.onlineRod));
+      const table = window.WebTotoTable;
+      if (!available.length || !table) return;
+      const index = available.reduce((a, b) => Math.abs(table.rods[a].x - point.x) < Math.abs(table.rods[b].x - point.x) ? a : b);
+      const rod = table.rods[index], spacing = (table.field.bottom - table.field.top) / rod.count;
+      const offset = ((window.getArenaRodPosition(index) ?? 255) - 255) * 620 / 510;
+      let player = 0;
+      for (let j = 1; j < rod.count; j++) {
+        if (Math.abs(table.field.top + spacing * (j + .5) + offset - point.y) <
+            Math.abs(table.field.top + spacing * (player + .5) + offset - point.y)) player = j;
+      }
+      drag = { pointer: event.pointerId, index, base: table.field.top + spacing * (player + .5) };
+      window.selectArenaRod(index); lastDragSend = 0;
+    },
+    move: event => moveDrag(event),
+    end(event) {
+      if (!drag || drag.pointer !== event.pointerId) return;
+      if (!event.cancelled) moveDrag(event, true);
+      drag = null;
+    }
+  });
   let soundOn = true, audioContext;
   document.getElementById("arenaSound").onclick = event => {
     soundOn = !soundOn;
     event.currentTarget.textContent = soundOn ? "◖))" : "◖×";
     event.currentTarget.setAttribute("aria-label", soundOn ? "Desativar som" : "Ativar som");
   };
-  document.getElementById("arenaKick").addEventListener("pointerdown", event => {
-    event.preventDefault(); window.sendArenaAction?.("kick");
+  const kickButton = document.getElementById("arenaKick");
+  function kickArena() {
+    window.sendArenaAction?.("kick");
     if (!soundOn) return;
     try {
       audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
@@ -172,8 +182,14 @@
       gain.gain.setValueAtTime(.13, now); gain.gain.exponentialRampToValueAtTime(.001, now + .1);
       oscillator.connect(gain); gain.connect(audioContext.destination); oscillator.start(now); oscillator.stop(now + .11);
     } catch {}
+  }
+  input.bind(kickButton, {
+    start() { kickButton.classList.add("is-pressed"); kickArena(); },
+    end() { kickButton.classList.remove("is-pressed"); }
   });
-  window.addEventListener("blur", stop);
+  kickButton.addEventListener("click", event => { if (event.detail === 0) kickArena(); });
+  window.addEventListener("blur", () => input.cancelAll());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) input.cancelAll(); });
   setInterval(() => {
     if (!latestRoom?.startedAt || document.getElementById("gameView").classList.contains("hidden")) return;
     const seconds = Math.max(0, Math.floor((Date.now() - latestRoom.startedAt) / 1000));
