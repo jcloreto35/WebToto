@@ -75,8 +75,14 @@
     head.addColorStop(0,light); head.addColorStop(.65,mid); head.addColorStop(1,dark);
     oval(c,x-12,y,10,10,head);
   }
+  window.isArenaFieldLandscape = () => {
+    // Match the actual display orientation. Touch capability alone does not
+    // tell us whether the device is being held sideways.
+    const compact = matchMedia("(pointer: coarse), (max-width: 700px), (max-height: 600px)").matches;
+    return compact && matchMedia("(orientation: landscape)").matches;
+  };
   window.renderArenaField = (canvas, ball, rods) => {
-    const landscape = matchMedia("(pointer: coarse)").matches;
+    const landscape = window.isArenaFieldLandscape();
     const width = landscape ? W : 632, height = landscape ? H : W;
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
     const c = canvas.getContext("2d");

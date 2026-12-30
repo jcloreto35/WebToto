@@ -1,135 +1,97 @@
-/* Mobile match layout. Desktop keeps the normal page layout. */
-@media (pointer: coarse) {
-  body.match-mode { overflow: hidden; overscroll-behavior: none; background: #101b17; }
-  body.match-mode > .nav { display: none; }
-  body.match-mode #trainingView:not(.hidden),
-  body.match-mode #gameView:not(.hidden) {
+/* Use the visible viewport in either orientation. The browser may allow a
+   landscape lock, but the layout also works when it declines the request. */
+@media (pointer: coarse), (max-width: 700px), (max-height: 600px) {
+  body.match-mode {
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: #101b17;
+  }
+  body.match-mode #trainingView:not(.hidden) {
     position: fixed;
     inset: 0;
-    width: 100vw;
+    width: 100%;
     height: 100vh;
     height: 100dvh;
     max-width: none;
+    min-height: 0;
     margin: 0;
-    padding: 0;
+    padding: max(5px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(5px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
-    border: 0;
-    border-radius: 0;
     background: #101b17;
     z-index: 1000;
-    overscroll-behavior: none;
+    box-sizing: border-box;
   }
-  body.match-mode #trainingView .training-board,
-  body.match-mode #gameView .gamecard {
-    position: absolute;
-    inset: 0;
+  body.match-mode #trainingView .training-header {
+    flex: none;
+    margin: 0 0 5px;
+    justify-content: center;
+  }
+  body.match-mode #trainingView .training-header > div:first-child { display: none; }
+  body.match-mode #trainingView .scoreboard {
+    padding: 5px 9px;
+    gap: 7px;
+    border: 1px solid #ffffff35;
+    border-radius: 10px;
+    background: #10211e;
+    color: white;
+    font-size: 11px;
+  }
+  body.match-mode #trainingView .scoreboard strong { font-size: 20px; }
+  body.match-mode #trainingView .training-board {
+    flex: 1 1 0;
+    min-height: 0;
     padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     border: 0;
     border-radius: 0;
     background: transparent;
     box-shadow: none;
   }
-  body.match-mode #trainingCanvas,
-  body.match-mode #fieldCanvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-    border-radius: 0;
+  body.match-mode #trainingCanvas {
+    flex: none;
+    width: min(100%, calc((100dvh - 165px) * 1.6129));
+    height: auto;
+    max-height: none;
+    border-radius: 8px;
     touch-action: none;
   }
-  body.match-mode .training-header,
-  body.match-mode #gameView .gamehead {
-    position: absolute;
-    top: max(7px, env(safe-area-inset-top));
-    left: max(9px, env(safe-area-inset-left));
-    z-index: 2;
-    margin: 0;
-    display: block;
-    pointer-events: none;
+  @media (orientation: portrait) {
+    body.match-mode #trainingCanvas {
+      width: min(100%, calc((100dvh - 200px) * .62));
+    }
+    body.match-mode #trainingView [data-training-key="up"],
+    body.match-mode #trainingView [data-training-key="down"] { font-size: 0; }
+    body.match-mode #trainingView [data-training-key="up"]::after { content: "→"; font-size: 16px; }
+    body.match-mode #trainingView [data-training-key="down"]::after { content: "←"; font-size: 16px; }
   }
-  body.match-mode .training-header > div:first-child,
-  body.match-mode #gameView .gamehead > div:first-child { display: none; }
-  body.match-mode .scoreboard {
-    padding: 5px 9px;
-    gap: 7px;
-    border: 1px solid #ffffff35;
-    border-radius: 10px;
-    background: #10211ee8;
-    color: white;
-    font-size: 10px;
-  }
-  body.match-mode .scoreboard strong { font-size: 19px; }
-  body.match-mode .scoreboard .blue { color: #72c2ff; }
-  body.match-mode .scoreboard .red { color: #ff8978; }
-  body.match-mode .training-toolbar,
-  body.match-mode #gameView .gamefoot {
-    position: absolute;
-    bottom: max(8px, env(safe-area-inset-bottom));
-    left: max(9px, env(safe-area-inset-left));
-    right: max(9px, env(safe-area-inset-right));
-    z-index: 2;
-    padding: 0;
+  body.match-mode #trainingView .training-toolbar,
+  body.match-mode #trainingView .training-controls {
     display: flex;
-    flex-direction: row;
-    align-items: flex-end;
-    justify-content: space-between;
-    flex-wrap: nowrap;
+    justify-content: center;
+    flex-wrap: wrap;
     gap: 5px;
-    pointer-events: none;
   }
-  body.match-mode .training-controls,
-  body.match-mode .mobile-controls { gap: 5px; pointer-events: auto; flex-wrap: nowrap; }
-  body.match-mode .training-controls button,
-  body.match-mode .mobile-controls button,
-  body.match-mode .gamebuttons .btn {
-    min-height: 38px;
-    padding: 7px 10px;
+  body.match-mode #trainingView .training-toolbar { padding: 6px 0; }
+  body.match-mode #trainingView .training-controls button {
+    min-height: 32px;
+    padding: 5px 8px;
     border: 1px solid #ffffff45;
     border-radius: 9px;
-    background: #10211edb;
+    background: #10211e;
     color: #fff;
     font-size: 12px;
     box-shadow: none;
     touch-action: none;
   }
-  body.match-mode .training-controls button.selected { background: #247d4eea; border-color: #a4e8ae; }
-  body.match-mode .training-toolbar [data-training-rod] { font-size: 0; min-width: 36px; }
-  body.match-mode .training-toolbar [data-training-rod]:nth-child(1)::after { content: "1"; font-size: 15px; }
-  body.match-mode .training-toolbar [data-training-rod]:nth-child(2)::after { content: "2"; font-size: 15px; }
-  body.match-mode .training-toolbar [data-training-rod]:nth-child(3)::after { content: "3"; font-size: 15px; }
-  body.match-mode .training-toolbar [data-training-rod]:nth-child(4)::after { content: "4"; font-size: 15px; }
-  body.match-mode .training-board > .training-controls,
-  body.match-mode #gameView .gamebuttons {
-    position: absolute;
-    top: max(7px, env(safe-area-inset-top));
-    right: max(9px, env(safe-area-inset-right));
-    z-index: 3;
-    pointer-events: auto;
-    display: flex;
-    gap: 5px;
-  }
-  body.match-mode .training-board > .training-controls button,
-  body.match-mode #gameView .gamebuttons .btn { min-height: 32px; padding: 5px 8px; }
-  body.match-mode .training-help,
-  body.match-mode .training-status,
-  body.match-mode #gameView .keyhint,
-  body.match-mode #gameView .game-message { display: none; }
-  body.match-mode #gameView .mobile-controls { display: flex; margin-left: auto; }
-  body.match-mode .fullscreen-action { display: inline-block; }
-}
-@media (pointer: coarse) and (orientation: portrait) {
-  /* Browsers without orientation lock can still be played with the phone sideways. */
-  body.match-mode #trainingView:not(.hidden),
-  body.match-mode #gameView:not(.hidden) {
-    inset: auto;
-    top: 50%;
-    left: 50%;
-    width: 100vh;
-    width: 100dvh;
-    height: 100vw;
-    transform: translate(-50%, -50%) rotate(90deg);
-    transform-origin: center;
-  }
+  body.match-mode #trainingView .training-controls button.selected { background: #247d4e; }
+  body.match-mode #trainingView .training-help { display: none; }
+  body.match-mode #trainingView .training-status { min-height: 16px; font-size: 11px; color: #a6ebbc; }
 }
 @media (pointer: fine) {
   .fullscreen-action { display: none !important; }

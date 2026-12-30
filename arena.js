@@ -111,11 +111,10 @@
   const joystick = document.getElementById("arenaJoystick");
   function steer(event) {
     const rect = joystick.getBoundingClientRect();
-    const coarse = matchMedia("(pointer: coarse)").matches;
-    const rotated = coarse && matchMedia("(orientation: portrait)").matches;
+    const portraitField = !window.isArenaFieldLandscape?.();
     const dx = event.clientX - rect.left - rect.width / 2;
     const dy = event.clientY - rect.top - rect.height / 2;
-    const distance = rotated ? -dx : coarse ? dy : dx;
+    const distance = portraitField ? -dx : dy;
     stop();
     if (Math.abs(distance) < 7) return;
     const action = distance < 0 ? "up" : "down";
@@ -161,7 +160,19 @@
     const seconds = Math.max(0, Math.floor((Date.now() - latestRoom.startedAt) / 1000));
     document.getElementById("gameClock").textContent = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
   }, 1000);
-  window.addEventListener("resize", () => {
-    if (!document.getElementById("gameView").classList.contains("hidden")) window.redrawArenaField?.();
-  });
+  let resizeFrame = 0;
+  const redrawOnResize = () => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      const portrait = !window.isArenaFieldLandscape?.();
+      joystick.querySelector('[data-move="up"]').setAttribute("aria-label", portrait ? "Mover para a direita" : "Mover para cima");
+      joystick.querySelector('[data-move="down"]').setAttribute("aria-label", portrait ? "Mover para a esquerda" : "Mover para baixo");
+      if (!document.getElementById("gameView").classList.contains("hidden")) window.redrawArenaField?.();
+    });
+  };
+  window.addEventListener("resize", redrawOnResize);
+  window.visualViewport?.addEventListener("resize", redrawOnResize);
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(redrawOnResize).observe(document.querySelector("#gameView .gamecard"));
+  }
 })();

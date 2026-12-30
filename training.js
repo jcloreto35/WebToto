@@ -103,6 +103,10 @@
   function ellipse(x, y, rx, ry, fill) {
     ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill();
   }
+  function portraitField() {
+    return matchMedia("(pointer: coarse), (max-width: 700px), (max-height: 600px)").matches &&
+      matchMedia("(orientation: portrait)").matches;
+  }
   function drawPlayer(x, y, team, tilt) {
     const direction = team === 0 ? 1 : -1;
     ctx.save(); ctx.translate(x, y); ctx.rotate(direction * tilt);
@@ -121,6 +125,14 @@
     ctx.restore();
   }
   function draw() {
+    const portrait = portraitField();
+    const width = portrait ? H : W, height = portrait ? W : H;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width; canvas.height = height;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    if (portrait) ctx.setTransform(0, 1, -1, 0, H, 0);
     ctx.clearRect(0, 0, W, H);
     const shell = ctx.createLinearGradient(0, 0, W, H);
     shell.addColorStop(0, "#354841"); shell.addColorStop(.3, "#101b17"); shell.addColorStop(1, "#26352e");
@@ -194,8 +206,14 @@
     active = true; document.querySelector(".wrap").style.display = "none";
     document.querySelectorAll(".flow-screen").forEach(el => el.classList.add("hidden"));
     view.classList.remove("hidden"); reset(); lastTime = 0; keys.clear();
+    updateMovementLabels();
     window.scrollTo(0, 0); frame = requestAnimationFrame(loop);
   };
+  function updateMovementLabels() {
+    document.querySelector('[data-training-key="up"]').setAttribute("aria-label", portraitField() ? "Mover para a direita" : "Mover para cima");
+    document.querySelector('[data-training-key="down"]').setAttribute("aria-label", portraitField() ? "Mover para a esquerda" : "Mover para baixo");
+  }
+  window.addEventListener("resize", updateMovementLabels);
   window.exitTraining = () => {
     active = false; cancelAnimationFrame(frame); keys.clear(); dragging = false;
     view.classList.add("hidden"); document.querySelector(".wrap").style.display = "";
@@ -232,7 +250,7 @@
   window.addEventListener("blur", () => keys.clear());
   function point(event) {
     const rect = canvas.getBoundingClientRect();
-    if (window.isMatchViewportRotated()) {
+    if (portraitField()) {
       return { x: (event.clientY - rect.top) * W / rect.height, y: (rect.right - event.clientX) * H / rect.width };
     }
     return { x: (event.clientX - rect.left) * W / rect.width, y: (event.clientY - rect.top) * H / rect.height };

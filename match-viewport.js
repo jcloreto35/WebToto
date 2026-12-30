@@ -1,7 +1,8 @@
 (() => {
   let ownFullscreen = false;
   const mobile = () => matchMedia("(pointer: coarse)").matches;
-  window.isMatchViewportRotated = () => matchMedia("(pointer: coarse) and (orientation: portrait)").matches;
+  // Layouts now adapt to the viewport without rotating the DOM.
+  window.isMatchViewportRotated = () => false;
   window.requestMatchFullscreen = async () => {
     const root = document.documentElement;
     try {
@@ -14,7 +15,7 @@
       }
       if (mobile() && screen.orientation?.lock) await screen.orientation.lock("landscape");
     } catch {
-      // The rotated layout remains available when the browser denies a lock.
+      // The responsive layout remains available if the browser denies a lock.
     }
   };
   window.enterMatchViewport = (requestFullscreen = false) => {

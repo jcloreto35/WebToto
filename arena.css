@@ -268,3 +268,102 @@ body:not(.home-active) .wrap { max-width: 760px; padding: 0 16px 32px; }
   body.match-mode #gameView .game-players,
   body.match-mode #gameView .game-sound { display: grid; }
 }
+
+/* Keep the match inside the visible viewport. Rotating a fixed element
+   can clip it on mobile browsers with dynamic address bars. */
+body.match-mode #gameView.arena-game:not(.hidden) {
+  position: fixed;
+  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: max(5px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    max(5px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  transform: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  z-index: 1000;
+}
+body.match-mode #gameView .gamehead {
+  position: relative;
+  inset: auto;
+  display: grid;
+  flex: 0 0 auto;
+  width: min(100%, 800px);
+  min-width: 0;
+  margin: 0 auto 4px;
+  pointer-events: auto;
+}
+body.match-mode #gameView .gamecard {
+  position: relative;
+  inset: auto;
+  display: block;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0 auto;
+}
+body.match-mode #gameView #fieldCanvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  object-position: center;
+}
+@media (max-width: 700px), (max-height: 600px), (pointer: coarse) {
+  @media (orientation: portrait) {
+    body.match-mode #gameView .gamecard { padding-bottom: 78px; }
+    body.match-mode #gameView #fieldCanvas {
+      height: calc(100% - 78px);
+    }
+    body.match-mode #gameView .arena-joystick {
+      left: 8px; right: auto; bottom: 5px;
+      width: 64px; height: 64px;
+      flex-direction: row-reverse;
+      border-radius: 50%;
+      padding: 4px;
+    }
+    body.match-mode #gameView .arena-joystick::before,
+    body.match-mode #gameView .arena-joystick::after { content: none; }
+    body.match-mode #gameView .arena-joystick button { font-size: 0; padding: 8px 3px; }
+    body.match-mode #gameView .arena-joystick button[data-move="up"]::after { content: "▶"; font-size: 12px; }
+    body.match-mode #gameView .arena-joystick button[data-move="down"]::after { content: "◀"; font-size: 12px; }
+    body.match-mode #gameView .arena-kick { right: 8px; bottom: 10px; width: 56px; height: 56px; }
+    body.match-mode #gameView .game-fullscreen,
+    body.match-mode #gameView .game-players,
+    body.match-mode #gameView .game-sound {
+      display: grid; top: auto; bottom: 19px; width: 36px; height: 36px;
+    }
+    body.match-mode #gameView .game-fullscreen { left: calc(50% - 58px); right: auto; }
+    body.match-mode #gameView .game-players { left: calc(50% - 18px); right: auto; }
+    body.match-mode #gameView .game-sound { left: calc(50% + 22px); right: auto; }
+    body.match-mode #gameView .arena-joystick span { width: 23px; height: 23px; }
+  }
+  @media (orientation: landscape) {
+    body.match-mode #gameView #fieldCanvas {
+      left: 52px;
+      width: calc(100% - 104px);
+    }
+    body.match-mode #gameView .arena-joystick { left: 0; bottom: 8px; width: 48px; height: 65px; }
+    body.match-mode #gameView .arena-kick { right: 0; bottom: 8px; width: 46px; height: 46px; }
+    body.match-mode #gameView .game-fullscreen,
+    body.match-mode #gameView .game-players,
+    body.match-mode #gameView .game-sound { right: 0; width: 34px; height: 34px; }
+    body.match-mode #gameView .game-fullscreen { top: 0; }
+    body.match-mode #gameView .game-players { top: 38px; }
+    body.match-mode #gameView .game-sound { top: 76px; }
+  }
+}
