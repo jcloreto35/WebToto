@@ -1,0 +1,137 @@
+/* The online match uses the same board and controls as offline training. */
+#gameView.online-match {
+  width: 100%;
+  max-width: 1120px;
+  margin: 20px auto 65px;
+  padding: 0 26px;
+}
+#gameView.online-match.hidden { display: none; }
+#gameView .online-header { flex-wrap: wrap; }
+#gameView .online-heading { min-width: 0; }
+#gameView .online-heading h2 { overflow-wrap: anywhere; }
+#gameView .scoreboard .blue { color: #2879bd; }
+#gameView .scoreboard .red { color: #d54f45; }
+#gameView .online-players { display: flex; gap: 8px; min-width: 0; }
+#gameView .game-player {
+  padding: 5px 8px;
+  border: 1px solid #dce5dc;
+  background: #f6f9f4;
+  border-radius: 10px;
+  max-width: 180px;
+}
+#gameView .game-player b { font-size: 13px; }
+#fieldCanvas {
+  position: static;
+  inset: auto;
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #14231d;
+  border-radius: 14px;
+  touch-action: none;
+}
+#gameView .online-tools { margin-top: 5px; }
+#gameView .training-controls button { cursor: pointer; }
+#gameView .training-controls button.selected {
+  background: #dff6e7;
+  border-color: #52bc7d;
+  color: #216a3e;
+}
+@media (max-width: 700px) {
+  #gameView.online-match { padding: 0 12px; }
+}
+@media (pointer: coarse), (max-width: 700px), (max-height: 600px) {
+  body.match-mode #gameView.online-match:not(.hidden) {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: max(5px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(5px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #101b17;
+    z-index: 1000;
+  }
+  body.match-mode #gameView .online-header {
+    flex: none;
+    justify-content: center;
+    gap: 5px;
+    margin: 0 0 5px;
+    flex-wrap: nowrap;
+  }
+  body.match-mode #gameView .online-heading { display: none; }
+  body.match-mode #gameView .scoreboard {
+    padding: 5px 9px;
+    gap: 7px;
+    border: 1px solid #ffffff35;
+    border-radius: 10px;
+    background: #10211e;
+    color: white;
+    font-size: 11px;
+  }
+  body.match-mode #gameView .scoreboard strong { font-size: 20px; }
+  body.match-mode #gameView .online-players { display: none; }
+  body.match-mode #gameView .online-board {
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  body.match-mode #gameView #fieldCanvas {
+    position: static;
+    inset: auto;
+    flex: none;
+    width: min(100%, calc((100dvh - 165px) * 1.6129));
+    height: auto;
+    border-radius: 8px;
+  }
+  body.match-mode #gameView .training-toolbar,
+  body.match-mode #gameView .training-controls {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  body.match-mode #gameView .training-toolbar { padding: 6px 0; }
+  body.match-mode #gameView .training-controls button {
+    min-height: 32px;
+    padding: 5px 8px;
+    border: 1px solid #ffffff45;
+    border-radius: 9px;
+    background: #10211e;
+    color: white;
+    font-size: 12px;
+    box-shadow: none;
+    touch-action: none;
+  }
+  body.match-mode #gameView .training-controls button.selected { background: #247d4e; }
+  body.match-mode #gameView .training-help { display: none; }
+  body.match-mode #gameView .training-status {
+    min-height: 16px;
+    color: #a6ebbc;
+    font-size: 11px;
+    text-align: center;
+  }
+  body.match-mode #gameView .online-tools { margin-top: 3px; }
+  @media (orientation: portrait) {
+    body.match-mode #gameView #fieldCanvas {
+      width: min(100%, calc((100dvh - 200px) * .62));
+    }
+    body.match-mode #gameView [data-move] { font-size: 0; }
+    body.match-mode #gameView [data-move="up"]::after { content: "→"; font-size: 16px; }
+    body.match-mode #gameView [data-move="down"]::after { content: "←"; font-size: 16px; }
+  }
+}

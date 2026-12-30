@@ -34,7 +34,32 @@ let connectionAction = null;
 let t, currentRoom = null, currentRoomId = null;
 let blue = 0, red = 0, raf = null;
 let ball = { x: 450, y: 255, vx: 3.1, vy: 1.7 };
-let rods = [255, 255, 255, 255, 255, 255, 255, 255];
+let rods = Array(8).fill(255);
+let kickUntil = Array(8).fill(0);
+let selectedArenaRod = null;
+let viewerFrame = null, visualTransition = null;
+const teamRods = [[0, 1, 3, 5], [7, 6, 4, 2]];
+function readRods(values) {
+  if (!Array.isArray(values)) return Array(8).fill(255);
+  // Salas antigas usavam sete barras.
+  if (values.length === 7) return [values[0], values[1], values[2], values[3], values[4], values[3], values[5], values[6]];
+  return Array.from({ length: 8 }, (_, i) => Number.isFinite(values[i]) ? values[i] : 255);
+}
+function selectArenaRod(index) {
+  if (!teamRods[currentSlot % 2].includes(index)) return;
+  selectedArenaRod = index;
+  document.querySelectorAll("[data-online-rod]").forEach(button => {
+    button.classList.toggle("selected", Number(button.dataset.onlineRod) === index);
+  });
+  drawField();
+}
+function configureArenaRods(reset = false) {
+  const available = teamRods[currentSlot % 2];
+  const buttons = document.querySelectorAll("[data-online-rod]");
+  buttons.forEach((button, i) => { button.dataset.onlineRod = available[i]; });
+  if (reset || !available.includes(selectedArenaRod)) selectArenaRod(available[1 + (currentSlot >= 2 ? 1 : 0)]);
+}
+window.selectArenaRod = selectArenaRod;
 
 function toast(message) {
   const node = document.getElementById("toast");
@@ -176,7 +201,7 @@ function watchRoom(id) {
     if (!action || inputStamps[snapshot.key] === action.stamp) return;
     inputStamps[snapshot.key] = action.stamp;
     const slot = Number(Object.keys(currentRoom.players || {}).find(key => currentRoom.players[key].uid === snapshot.key));
-    if (Number.isFinite(slot)) applyAction(action.action, slot);
+    if (Number.isFinite(slot)) applyAction(action.action, slot, action.rod);
   };
   inputs.on("child_added", readInput);
   inputs.on("child_changed", readInput);
@@ -189,7 +214,9 @@ function watchRoom(id) {
     }
     currentRoom = { ...room, id };
     window.updateArenaPlayers?.(currentRoom);
-    currentSlot = Number(Object.keys(room.players || {}).find(slot => room.players[slot].uid === signedInUser.uid) ?? 0);
+    const slot = Number(Object.keys(room.players || {}).find(slot => room.players[slot].uid === signedInUser.uid) ?? 0);
+    const slotChanged = slot !== currentSlot;
+    currentSlot = slot;
     document.getElementById("waitingName").textContent = room.name;
     document.getElementById("waitingFormat").textContent = (room.maxPlayers === 4 ? "Duplas 2 × 2" : "Duelo 1 × 1") + " · criada por " + room.ownerName;
     document.getElementById("roomCode").textContent = id.slice(-6).toUpperCase();
@@ -198,13 +225,34 @@ function watchRoom(id) {
       if (document.getElementById("gameView").classList.contains("hidden")) {
         document.getElementById("gameRoomName").textContent = room.name;
         showView("gameView");
+        configureArenaRods(true);
+      } else if (slotChanged) {
+        configureArenaRods(true);
       }
       blue = room.score?.blue || 0; red = room.score?.red || 0;
       updateScore();
       if (room.state) {
         ball = { x: room.state.x, y: room.state.y, vx: room.state.vx, vy: room.state.vy };
-        rods = room.state.rods || rods;
+        if (room.ownerUid !== signedInUser.uid) {
+          visualTransition = {
+            fromBall: { ...ball }, fromRods: rods.slice(), started: performance.now()
+          };
+          rods = readRods(room.state.rods);
+          kickUntil = room.state.kickUntil || Array(8).fill(0);
+          if (Math.hypot(room.state.x - visualTransition.fromBall.x, room.state.y - visualTransition.fromBall.y) > 180) {
+            visualTransition = null;
+          }
+        }
         if (room.ownerUid !== signedInUser.uid) drawField();
+      }
+      if (room.ownerUid !== signedInUser.uid && room.status === "playing" && viewerFrame === null) {
+        const animateViewer = () => {
+          viewerFrame = null;
+          if (!currentRoom || currentRoom.status !== "playing" || currentRoom.ownerUid === signedInUser?.uid) return;
+          drawField();
+          viewerFrame = requestAnimationFrame(animateViewer);
+        };
+        viewerFrame = requestAnimationFrame(animateViewer);
       }
       if (room.status === "finished") document.getElementById("gameMessage").textContent = room.result || "Partida encerrada.";
       if (room.ownerUid === signedInUser.uid && room.status === "playing" && !gameLoopStarted) resetMatch(false);
@@ -301,6 +349,8 @@ async function startMatch() {
 
 function backToRooms(cancelOwnedWaitingRoom = true) {
   if (raf) cancelAnimationFrame(raf);
+  if (viewerFrame !== null) cancelAnimationFrame(viewerFrame);
+  viewerFrame = null; visualTransition = null;
   raf = null; gameLoopStarted = false;
   const roomToLeave = currentRoom;
   const leavingId = currentRoomId;
@@ -324,7 +374,8 @@ function backToRooms(cancelOwnedWaitingRoom = true) {
       database.ref(`roomSecrets/${leavingId}`).remove().catch(showFirebaseError);
     }, 60000);
   }
-  currentRoom = null; currentRoomId = null;
+  currentRoom = null; currentRoomId = null; selectedArenaRod = null;
+  rods = Array(8).fill(255); kickUntil = Array(8).fill(0);
   showView(null);
 }
 
@@ -335,27 +386,50 @@ function updateScore() {
   const message = blue >= 5 ? "Azul venceu! 🏆" : red >= 5 ? "Vermelho venceu! 🏆" : "Partida ao vivo · o placar sincroniza pelo Firebase.";
   document.getElementById("gameMessage").textContent = message;
 }
-function rodForSlot(slot) { return [1, 6, 3, 5][slot] ?? 1; }
+function rodForSlot(slot) { return [1, 7, 3, 6][slot] ?? 1; }
 function sendAction(action) {
   if (!currentRoom || currentRoom.status !== "playing") return;
-  if (currentRoom.ownerUid === signedInUser.uid) applyAction(action, currentSlot);
-  else roomsRef.child(`${currentRoomId}/inputs/${signedInUser.uid}`).set({ action, stamp: Date.now() }).catch(showFirebaseError);
+  if (currentRoom.ownerUid === signedInUser.uid) applyAction(action, currentSlot, selectedArenaRod);
+  else roomsRef.child(`${currentRoomId}/inputs/${signedInUser.uid}`).set({ action, rod: selectedArenaRod ?? rodForSlot(currentSlot), stamp: Date.now() }).catch(showFirebaseError);
 }
-function applyAction(action, slot) {
-  const index = rodForSlot(slot);
-  if (action === "up") rods[index] = Math.max(55, rods[index] - 24);
-  if (action === "down") rods[index] = Math.min(455, rods[index] + 24);
-  if (action === "kick") { ball.vx = ball.x < 450 ? Math.abs(ball.vx) + 1.2 : -Math.abs(ball.vx) - 1.2; ball.vy += (Math.random() - .5) * 3; }
+function applyAction(action, slot, requestedRod = null) {
+  const index = teamRods[slot % 2]?.includes(requestedRod) ? requestedRod : rodForSlot(slot);
+  const table = window.WebTotoTable;
+  const limit = ((table.field.bottom - table.field.top) / table.rods[index].count / 2 - 24) * 510 / 620;
+  if (action === "up") rods[index] = Math.max(255 - limit, rods[index] - 24);
+  if (action === "down") rods[index] = Math.min(255 + limit, rods[index] + 24);
+  if (action === "kick") {
+    kickUntil[index] = Date.now() + 220;
+    ball.vx = ball.x < 450 ? Math.abs(ball.vx) + 1.2 : -Math.abs(ball.vx) - 1.2;
+    ball.vy += (Math.random() - .5) * 3;
+  }
+  if (currentRoom?.ownerUid === signedInUser?.uid) drawField();
 }
 function keyGame(event) {
   if (document.getElementById("gameView").classList.contains("hidden")) return;
   const key = event.key.toLowerCase();
   const action = key === "w" || key === "arrowup" ? "up" : key === "s" || key === "arrowdown" ? "down" : key === " " ? "kick" : null;
   if (action) { event.preventDefault(); sendAction(action); }
+  if (["1", "2", "3", "4"].includes(key)) selectArenaRod(teamRods[currentSlot % 2][Number(key) - 1]);
+  if (key === "escape") backToRooms();
 }
 
 function drawField() {
-  window.renderArenaField(document.getElementById("fieldCanvas"), ball, rods);
+  let displayBall = ball, displayRods = rods;
+  if (visualTransition) {
+    const progress = Math.min(1, (performance.now() - visualTransition.started) / 180);
+    const mix = (a, b) => a + (b - a) * progress;
+    displayBall = { x: mix(visualTransition.fromBall.x, ball.x), y: mix(visualTransition.fromBall.y, ball.y) };
+    displayRods = rods.map((value, i) => mix(visualTransition.fromRods[i] ?? 255, value));
+    if (progress === 1) visualTransition = null;
+  }
+  window.WebTotoTable.render(document.getElementById("fieldCanvas"), {
+    ball: { x: displayBall.x * 1000 / 900, y: displayBall.y * 620 / 510 },
+    offsets: displayRods.map(value => (value - 255) * 620 / 510),
+    kicks: kickUntil.map(time => Math.max(0, Math.min(.22, (time - Date.now()) / 1000))),
+    selected: selectedArenaRod ?? -1, score: [blue, red],
+    paused: blue >= 5 || red >= 5 || currentRoom?.status === "finished"
+  });
 }
 window.sendArenaAction = sendAction;
 window.redrawArenaField = drawField;
@@ -374,7 +448,7 @@ function gameLoop() {
   const now = Date.now();
   if (now - lastStateWrite > 180) {
     lastStateWrite = now;
-    roomsRef.child(`${currentRoomId}/state`).set({ x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy, rods }).catch(showFirebaseError);
+    roomsRef.child(`${currentRoomId}/state`).set({ x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy, rods, kickUntil }).catch(showFirebaseError);
     if ((blue >= 5 || red >= 5) && currentRoom.status !== "finished") {
       roomsRef.child(currentRoomId).update({ status: "finished", score: { blue, red }, result: blue >= 5 ? "Azul venceu! 🏆" : "Vermelho venceu! 🏆", finishedAt: firebase.database.ServerValue.TIMESTAMP }).catch(showFirebaseError);
     } else if (currentRoom.score?.blue !== blue || currentRoom.score?.red !== red) {
@@ -386,7 +460,8 @@ function gameLoop() {
 function resetMatch() {
   blue = currentRoom.score?.blue || 0; red = currentRoom.score?.red || 0;
   const state = currentRoom.state || { x: 450, y: 255, vx: 3.1, vy: 1.7, rods };
-  ball = { x: state.x, y: state.y, vx: state.vx, vy: state.vy }; rods = state.rods || rods;
+  ball = { x: state.x, y: state.y, vx: state.vx, vy: state.vy }; rods = readRods(state.rods);
+  kickUntil = state.kickUntil || Array(8).fill(0);
   updateScore(); drawField();
   if (currentRoom.ownerUid === signedInUser.uid && !gameLoopStarted) { gameLoopStarted = true; gameLoop(); }
 }
@@ -395,14 +470,6 @@ document.getElementById("roomSearch").addEventListener("input", drawRooms);
 document.getElementById("createForm").addEventListener("submit", createRoom);
 document.getElementById("startBtn").onclick = startMatch;
 document.getElementById("demoJoinBtn").style.display = "none";
-const mobileControls = document.createElement("div");
-mobileControls.className = "mobile-controls";
-[["↑", "up"], ["↓", "down"], ["⚽ Chutar", "kick"]].forEach(([label, action]) => {
-  const button = document.createElement("button"); button.type = "button"; button.textContent = label;
-  button.addEventListener("pointerdown", event => { event.preventDefault(); sendAction(action); });
-  mobileControls.appendChild(button);
-});
-document.querySelector(".gamefoot").appendChild(mobileControls);
 document.addEventListener("keydown", keyGame);
 Object.assign(window, { startMatch, backToRooms });
 window.joinRoomByCode = async (code, password = null) => {

@@ -12,6 +12,7 @@
 .room-feedback{margin-top:14px;padding:11px 13px;border-radius:10px;background:#fff1e8;color:#8c451f;font-size:13px;line-height:1.45}.room-feedback[hidden]{display:none}.room-feedback[data-kind="success"]{background:#eaf8ee;color:#287548}</style>
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="arena.css">
+<link rel="stylesheet" href="online-match.css">
 </head>
 <body class="home-active">
 
@@ -88,24 +89,33 @@
     <button class="demo-join" id="demoJoinBtn" hidden>Simular entrada</button>
   </div>
 </section>
-<section class="flow-screen hidden arena-game" id="gameView">
-  <div class="gamehead">
-    <button class="arena-icon" onclick="backToRooms()" aria-label="Sair da partida">←</button>
-    <div class="game-player blue-player"><span class="arena-avatar">●</span><b id="bluePlayerName">Azul</b></div>
-    <div class="game-score"><small id="gameRoomName">Partida online</small><div class="scoreboard"><strong class="blue" id="blueScore">0</strong><span>–</span><strong class="red" id="redScore">0</strong></div><small id="gameClock">00:00</small></div>
-    <div class="game-player red-player"><b id="redPlayerName">Vermelho</b><span class="arena-avatar">●</span></div>
-    <button class="arena-icon" onclick="openHomeDialog('settingsDialog')" aria-label="Configurações">⚙</button>
-  </div>
-  <div class="gamecard">
-    <canvas class="gamecanvas" id="fieldCanvas" width="510" height="900" aria-label="Mesa de pebolim"></canvas>
-    <div class="arena-joystick" id="arenaJoystick" role="group" aria-label="Controle de movimento">
-      <button type="button" data-move="up" aria-label="Mover para cima">▲</button><button type="button" data-move="down" aria-label="Mover para baixo">▼</button><span></span>
+<section class="flow-screen training-screen online-match hidden" id="gameView">
+  <div class="training-header online-header">
+    <div class="online-heading"><div class="training-label">PARTIDA ONLINE</div><h2 id="gameRoomName">Partida online</h2><p id="gameClock">00:00</p></div>
+    <div class="scoreboard"><span class="blue">AZUL</span><strong class="blue" id="blueScore">0</strong><span>:</span><strong id="redScore">0</strong><span class="red">VERMELHO</span></div>
+    <div class="online-players">
+      <div class="game-player"><span class="arena-avatar">●</span><b id="bluePlayerName">Azul</b></div>
+      <div class="game-player"><span class="arena-avatar">●</span><b id="redPlayerName">Vermelho</b></div>
     </div>
-    <button class="arena-kick" id="arenaKick" aria-label="Chutar">⚽</button>
-    <button class="arena-icon game-fullscreen" onclick="requestMatchFullscreen()" aria-label="Tela cheia">⛶</button>
-    <button class="arena-icon game-players" onclick="openArenaPlayers()" aria-label="Jogadores">♟</button>
-    <button class="arena-icon game-sound" id="arenaSound" aria-label="Desativar som" title="Som">◖))</button>
-    <div class="gamefoot"><div><div class="keyhint">Use W/S ou ↑/↓ para mover e Espaço para chutar.</div><div class="game-message" id="gameMessage"></div></div></div>
+  </div>
+  <div class="training-board online-board">
+    <canvas id="fieldCanvas" width="1000" height="620" aria-label="Mesa de pebolim online"></canvas>
+    <div class="training-toolbar">
+      <div class="training-controls" id="onlineRods" aria-label="Selecionar barra">
+        <button type="button" data-online-rod="0">1 · Goleiro</button><button type="button" data-online-rod="1">2 · Defesa</button><button type="button" data-online-rod="3">3 · Meio</button><button type="button" data-online-rod="5">4 · Ataque</button>
+      </div>
+      <div class="training-controls" aria-label="Controles de jogo">
+        <button type="button" data-move="up" aria-label="Mover para cima">↑</button><button type="button" data-move="down" aria-label="Mover para baixo">↓</button><button type="button" id="arenaKick" aria-label="Chutar">⚽ Chutar</button>
+      </div>
+    </div>
+    <p class="training-help">Use 1 a 4 para escolher a barra do seu time, W/S ou ↑/↓ para mover e Espaço para chutar.</p>
+    <div class="training-status" id="gameMessage" aria-live="polite"></div>
+    <div class="training-controls online-tools">
+      <button type="button" class="fullscreen-action" onclick="requestMatchFullscreen()" aria-label="Tela cheia">⛶</button>
+      <button type="button" onclick="openArenaPlayers()">Jogadores</button>
+      <button type="button" id="arenaSound" aria-label="Desativar som">◖))</button>
+      <button type="button" onclick="backToRooms()">Sair da partida</button>
+    </div>
   </div>
 </section>
 <section class="training-screen hidden" id="trainingView">
@@ -166,5 +176,5 @@
   </div>
 </div>
 <dialog class="home-dialog" id="arenaPlayersDialog"><h2>Jogadores</h2><div id="arenaPlayersList"></div><div class="dialog-actions"><button onclick="closeHomeDialog('arenaPlayersDialog')">Fechar</button></div></dialog>
-<div class="toast" id="toast"></div><script src="room-ui.js"></script><script src="home.js"></script><script src="arena.js"></script><script src="field-renderer.js"></script><script src="match-viewport.js"></script><script src="training.js"></script><script defer src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script><script defer src="https://www.gstatic.com/firebasejs/13.5.1/firebase-auth-compat.js"></script><script defer src="https://www.gstatic.com/firebasejs/13.5.1/firebase-database-compat.js"></script><script defer src="firebase-client.js"></script>
+<div class="toast" id="toast"></div><script src="room-ui.js"></script><script src="home.js"></script><script src="table-renderer.js"></script><script src="arena.js"></script><script src="match-viewport.js"></script><script src="training.js"></script><script defer src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script><script defer src="https://www.gstatic.com/firebasejs/13.5.1/firebase-auth-compat.js"></script><script defer src="https://www.gstatic.com/firebasejs/13.5.1/firebase-database-compat.js"></script><script defer src="firebase-client.js"></script>
 </body></html>
