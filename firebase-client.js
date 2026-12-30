@@ -113,74 +113,55 @@ function showFirebaseError(error) {
   window.roomFeedback(connectionProblem, "error", connectionAction);
 }
 
+
 function drawRooms() {
   const list = document.getElementById("matchList");
   const query = (document.getElementById("roomSearch")?.value || "").toLowerCase();
   list.replaceChildren();
-  const shown = roomsCache.filter(room =>
-    room.name.toLowerCase().includes(query) || (room.ownerName || "").toLowerCase().includes(query)
-  );
+  const shown = roomsCache.filter(room => (room.name || "").toLowerCase().includes(query) || (room.ownerName || "").toLowerCase().includes(query));
   document.getElementById("empty").style.display = shown.length ? "none" : "block";
-
   shown.forEach(room => {
-    const players = room.players || {};
-    const count = Object.keys(players).length;
-    const card = document.createElement("article");
-    card.className = "match";
-    const main = document.createElement("div"); main.className = "match-main";
-    const icon = document.createElement("span"); icon.className = "matchicon"; icon.textContent = "⚽";
-    const info = document.createElement("div"); info.className = "match-name";
-    const name = document.createElement("b"); name.textContent = room.name;
-    const status = document.createElement("small"); status.textContent = room.status === "playing" ? "Partida em andamento" : "Aguardando jogadores";
-    info.append(name, status); main.append(icon, info);
-
-    const teams = document.createElement("div"); teams.className = "teams";
-    teams.innerHTML = '<span class="team">AZUL</span><span class="vs">VS</span><span class="team redteam">VERMELHO</span>';
-    const meta = document.createElement("div"); meta.className = "match-meta";
-    const score = room.score || { blue: 0, red: 0 };
-    const countLine = document.createElement("strong"); countLine.textContent = `${count}/${room.maxPlayers} jogadores`;
-    meta.append(countLine, document.createElement("br"), document.createTextNode(`${score.blue || 0} : ${score.red || 0} · anfitrião ${room.ownerName || "Jogador"}`));
-    if (room.passwordRequired) { const lock = document.createElement("span"); lock.className = "lock"; lock.textContent = " 🔒 privada"; meta.append(lock); }
-    const button = document.createElement("button"); button.className = "btn light";
-    const alreadyJoined = Object.values(players).some(player => player.uid === signedInUser?.uid);
-    button.textContent = room.status === "playing" ? (alreadyJoined ? "Voltar à partida" : "Em andamento") : "Entrar na sala";
-    button.disabled = (room.status !== "waiting" && !alreadyJoined) || (count >= room.maxPlayers && !alreadyJoined);
-    button.onclick = () => joinRoom(room.id);
-    card.append(main, teams, meta, button); list.appendChild(card);
+    const players = Object.values(room.players || {});
+    const joined = players.some(player => player.uid === signedInUser?.uid);
+    const available = joined || (room.status === "waiting" && players.length < room.maxPlayers);
+    list.appendChild(window.buildArenaRoomCard(room, players.length, available, joined, () => joinRoom(room.id)));
   });
 }
-
 function showView(id) {
   document.querySelectorAll(".flow-screen").forEach(view => view.classList.add("hidden"));
   document.querySelector(".wrap").style.display = id ? "none" : "";
+  document.getElementById("roomsNav").hidden = !!id || document.getElementById("roomsPanel").hidden;
   if (id) document.getElementById(id).classList.remove("hidden");
   if (id === "gameView") window.enterMatchViewport(false);
   else if (document.body.classList.contains("match-mode")) window.leaveMatchViewport();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
-function renderSlots() {
-  const slots = document.getElementById("slotgrid"); slots.replaceChildren();
-  const members = currentRoom?.players || {};
-  for (let index = 0; index < currentRoom.maxPlayers; index++) {
-    const player = members[index];
-    const isSelf = player?.uid === signedInUser.uid;
-    const slot = document.createElement("div");
-    slot.className = "playerslot " + (index % 2 ? "redslot " : "") + (!player ? "waiting" : "");
-    const avatar = document.createElement("span"); avatar.className = "slotavatar"; avatar.textContent = player ? (isSelf ? "😎" : "🙂") : "＋";
-    const copy = document.createElement("div");
-    const label = document.createElement("b"); label.textContent = player?.name || "Aguardando jogador";
-    const sub = document.createElement("small"); sub.textContent = player ? (isSelf ? "Você" : "Pronto para jogar") : "Compartilhe o código para convidar";
-    copy.append(label, sub); slot.append(avatar, copy); slots.appendChild(slot);
-  }
-  const full = Object.keys(members).length >= currentRoom.maxPlayers;
-  const isOwner = currentRoom.ownerUid === signedInUser.uid;
-  const start = document.getElementById("startBtn");
-  start.style.display = isOwner ? "" : "none";
-  start.disabled = !full || currentRoom.status !== "waiting";
-  start.textContent = currentRoom.status === "playing" ? "Partida iniciada" : full ? "Começar partida →" : "Aguardando jogador…";
-  document.getElementById("demoJoinBtn").style.display = "none";
-}
 
+function renderSlots() {
+  const slots = document.getElementById("slotgrid");
+  slots.replaceChildren();
+  const members = currentRoom?.players || {};
+  ["blue", "red"].forEach((team, side) => {
+    const group = document.createElement("div"); group.className = "arena-team " + team;
+    const title = document.createElement("h3"); title.textContent = side ? "Time Vermelho" : "Time Azul"; group.append(title);
+    for (let index = side; index < currentRoom.maxPlayers; index += 2) {
+      const player = members[index];
+      const slot = document.createElement("div"); slot.className = "playerslot " + (!player ? "waiting" : "");
+      const avatar = document.createElement("span"); avatar.className = "slotavatar"; avatar.innerHTML = window.makeArenaAvatar(player?.name, team, !!player);
+      const copy = document.createElement("div");
+      const label = document.createElement("b"); label.textContent = player?.name || "Aguardando jogador…";
+      const sub = document.createElement("small"); sub.textContent = player ? (player.uid === currentRoom.ownerUid ? "♛ Anfitrião" : "✓ Pronto") : "Vaga disponível";
+      copy.append(label, sub); slot.append(avatar, copy); group.append(slot);
+    }
+    slots.append(group);
+  });
+  const full = Object.keys(members).length >= currentRoom.maxPlayers;
+  const start = document.getElementById("startBtn");
+  start.style.display = currentRoom.ownerUid === signedInUser.uid ? "" : "none";
+  start.disabled = !full || currentRoom.status !== "waiting";
+  start.textContent = "▶ Iniciar partida";
+  document.getElementById("lobbyStatus").textContent = full ? "Jogadores prontos" : "Aguardando jogadores…";
+}
 function watchRoom(id) {
   roomUnsubscribe?.off();
   inputUnsubscribe?.off();
@@ -207,6 +188,7 @@ function watchRoom(id) {
       return;
     }
     currentRoom = { ...room, id };
+    window.updateArenaPlayers?.(currentRoom);
     currentSlot = Number(Object.keys(room.players || {}).find(slot => room.players[slot].uid === signedInUser.uid) ?? 0);
     document.getElementById("waitingName").textContent = room.name;
     document.getElementById("waitingFormat").textContent = (room.maxPlayers === 4 ? "Duplas 2 × 2" : "Duelo 1 × 1") + " · criada por " + room.ownerName;
@@ -255,7 +237,7 @@ async function createRoom(event) {
   const name = document.getElementById("roomName").value.trim();
   if (!name) return window.roomFeedback("Digite um nome para a sala.");
   const maxPlayers = Number(document.querySelector('input[name="format"]:checked').value);
-  const password = document.getElementById("privateRoom").checked ? document.getElementById("roomPassword").value : "";
+  const password = document.getElementById("roomPassword").value;
   const roomRef = roomsRef.push();
   window.roomFeedback();
   window.roomSubmitting(true);
@@ -278,13 +260,13 @@ async function createRoom(event) {
   } finally { window.roomSubmitting(false); }
 }
 
-async function joinRoom(id) {
+async function joinRoom(id, providedPassword = null) {
   const room = roomsCache.find(item => item.id === id);
   if (!room) return toast("A sala não está mais disponível.");
   if (Object.values(room.players || {}).some(player => player.uid === signedInUser.uid)) return enterLobby(id);
   if (room.status === "playing") return toast("Esta partida já começou.");
   if (room.passwordRequired) {
-    const entered = prompt("Digite a senha da sala:");
+    const entered = providedPassword ?? prompt("Digite a senha da sala:");
     if (entered === null) return;
     const proofHash = await hashPassword(room.passwordSalt, entered);
     try {
@@ -347,6 +329,7 @@ function backToRooms(cancelOwnedWaitingRoom = true) {
 }
 
 function updateScore() {
+  document.getElementById("gameView").classList.toggle("has-result", blue >= 5 || red >= 5 || currentRoom?.status === "finished");
   document.getElementById("blueScore").textContent = blue;
   document.getElementById("redScore").textContent = red;
   const message = blue >= 5 ? "Azul venceu! 🏆" : red >= 5 ? "Vermelho venceu! 🏆" : "Partida ao vivo · o placar sincroniza pelo Firebase.";
@@ -370,28 +353,12 @@ function keyGame(event) {
   const action = key === "w" || key === "arrowup" ? "up" : key === "s" || key === "arrowdown" ? "down" : key === " " ? "kick" : null;
   if (action) { event.preventDefault(); sendAction(action); }
 }
+
 function drawField() {
-  const canvas = document.getElementById("fieldCanvas"), ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H); ctx.fillStyle = "#168c52"; ctx.fillRect(0, 0, W, H);
-  for (let y = 0; y < H; y += 72) { ctx.fillStyle = "rgba(255,255,255,.035)"; ctx.fillRect(0, y, W, 36); }
-  ctx.strokeStyle = "#ecf6e8"; ctx.lineWidth = 4; ctx.strokeRect(24, 24, W - 48, H - 48);
-  ctx.beginPath(); ctx.moveTo(W / 2, 24); ctx.lineTo(W / 2, H - 24); ctx.stroke();
-  ctx.beginPath(); ctx.arc(W / 2, H / 2, 68, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeRect(24, H / 2 - 105, 105, 210); ctx.strokeRect(W - 129, H / 2 - 105, 105, 210);
-  ctx.fillStyle = "#e9f1e9"; ctx.fillRect(0, H / 2 - 52, 25, 104); ctx.fillRect(W - 25, H / 2 - 52, 25, 104);
-  const xs = [95, 190, 290, 390, 510, 610, 710, 805];
-  xs.forEach((x, i) => {
-    ctx.fillStyle = "#d5ded8"; ctx.fillRect(x - 4, 24, 8, H - 48);
-    const offset = rods[i] || 255, count = i === 0 || i === 7 ? 3 : i === 1 || i === 6 ? 2 : 3;
-    for (let j = 0; j < count; j++) {
-      const py = ((offset + (j - (count - 1) / 2) * 112 + H * 2) % (H - 78)) + 39;
-      ctx.fillStyle = i % 2 === 0 ? "#0872bd" : "#e74a3f"; ctx.beginPath(); ctx.ellipse(x, py, 17, 25, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, py - 18, 8, 0, Math.PI * 2); ctx.fill();
-    }
-  });
-  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(ball.x, ball.y, 12, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = "#18231e"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(ball.x, ball.y, 5, 0, Math.PI * 2); ctx.stroke();
+  window.renderArenaField(document.getElementById("fieldCanvas"), ball, rods);
 }
+window.sendArenaAction = sendAction;
+window.redrawArenaField = drawField;
 function gameLoop() {
   if (currentRoom?.ownerUid !== signedInUser.uid || currentRoom?.status !== "playing") { gameLoopStarted = false; drawField(); return; }
   const W = 900, H = 510;
@@ -438,6 +405,19 @@ mobileControls.className = "mobile-controls";
 document.querySelector(".gamefoot").appendChild(mobileControls);
 document.addEventListener("keydown", keyGame);
 Object.assign(window, { startMatch, backToRooms });
+window.joinRoomByCode = async (code, password = null) => {
+  if (!signedInUser || !roomsReadable || !databaseConnected) {
+    return { ok: false, message: connectionProblem || "Aguarde a conexão com o Firebase." };
+  }
+  const matches = roomsCache.filter(room => room.id.slice(-6).toUpperCase() === code.toUpperCase());
+  if (matches.length !== 1) {
+    return { ok: false, message: matches.length ? "Código ambíguo. Entre pela lista de salas." : "Sala não encontrada. Confira o código." };
+  }
+  await joinRoom(matches[0].id, password);
+  return currentRoomId === matches[0].id
+    ? { ok: true }
+    : { ok: false, message: "Não foi possível entrar. Confira a senha e a disponibilidade da sala." };
+};
 window.roomClientReady = true;
 startFirebase();
 }

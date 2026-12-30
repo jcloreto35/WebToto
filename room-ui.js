@@ -17,11 +17,10 @@
   };
   window.roomSubmitting = busy => {
     submit.disabled = busy;
-    submit.textContent = busy ? "Criando sala…" : "Criar sala →";
+    submit.textContent = busy ? "Criando sala…" : "▶ Criar sala";
   };
   window.openModal = () => {
     document.getElementById("modalback").classList.add("open");
-    document.getElementById("roomName").focus();
   };
   window.closeModal = () => document.getElementById("modalback").classList.remove("open");
   document.getElementById("privateRoom").addEventListener("change", event => {
