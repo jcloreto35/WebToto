@@ -13,8 +13,10 @@
     return matchMedia("(pointer: coarse), (max-width: 700px), (max-height: 600px)").matches &&
       matchMedia("(orientation: portrait)").matches;
   }
+  let background = null;
+  const playerSprites = [];
   function render(canvas, model) {
-    const ctx = canvas.getContext("2d");
+    let ctx = canvas.getContext("2d");
     const { offsets, kicks, ball, selected = -1, active = true, paused = false, score = [0, 0] } = model;
     function positions(index) {
       const rod = rods[index], spacing = (field.bottom - field.top) / rod.count;
@@ -26,7 +28,7 @@
   function ellipse(x, y, rx, ry, fill) {
     ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill();
   }
-  function drawPlayer(x, y, team, tilt) {
+  function paintPlayer(x, y, team, tilt) {
     const direction = team === 0 ? 1 : -1;
     ctx.save(); ctx.translate(x, y); ctx.rotate(direction * tilt);
     ellipse(4, 6, 23, 17, "#102b2460");
@@ -43,16 +45,18 @@
     ellipse(-direction * 19, 0, 6, 8, "#253731");
     ctx.restore();
   }
-  function draw() {
-    const portrait = portraitField();
-    const width = portrait ? H : W, height = portrait ? W : H;
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width; canvas.height = height;
+  function drawPlayer(x, y, team, tilt) {
+    if (!playerSprites[team]) {
+      const sprite = document.createElement("canvas");
+      sprite.width = 60; sprite.height = 48;
+      const target = ctx; ctx = sprite.getContext("2d");
+      paintPlayer(30, 24, team, 0); ctx = target;
+      playerSprites[team] = sprite;
     }
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    if (portrait) ctx.setTransform(0, 1, -1, 0, H, 0);
-    ctx.clearRect(0, 0, W, H);
+    ctx.save(); ctx.translate(x, y); ctx.rotate((team === 0 ? 1 : -1) * tilt);
+    ctx.drawImage(playerSprites[team], -30, -24); ctx.restore();
+  }
+  function drawBackground() {
     const shell = ctx.createLinearGradient(0, 0, W, H);
     shell.addColorStop(0, "#354841"); shell.addColorStop(.3, "#101b17"); shell.addColorStop(1, "#26352e");
     rounded(12, 10, 976, 600, 35, shell);
@@ -83,6 +87,22 @@
         ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 15, y); ctx.stroke();
       }
     });
+  }
+  function draw() {
+    const portrait = portraitField();
+    const width = portrait ? H : W, height = portrait ? W : H;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width; canvas.height = height;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    if (portrait) ctx.setTransform(0, 1, -1, 0, H, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (!background) {
+      background = document.createElement("canvas"); background.width = W; background.height = H;
+      const target = ctx; ctx = background.getContext("2d"); drawBackground(); ctx = target;
+    }
+    ctx.drawImage(background, 0, 0);
     rods.forEach((rod, i) => {
       const metal = ctx.createLinearGradient(rod.x - 5, 0, rod.x + 5, 0);
       metal.addColorStop(0, "#65776e"); metal.addColorStop(.35, "#e1e8e3"); metal.addColorStop(.65, "#a0afa5"); metal.addColorStop(1, "#617269");

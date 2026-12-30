@@ -37,7 +37,54 @@ let ball = { x: 450, y: 255, vx: 3.1, vy: 1.7 };
 let rods = Array(8).fill(255);
 let kickUntil = Array(8).fill(0);
 let selectedArenaRod = null;
-let viewerFrame = null, visualTransition = null;
+let viewerFrame = null;
+const physics = window.WebTotoOnlinePhysics.create(window.WebTotoTable);
+const snapshots = window.WebTotoOnlineSync.createBuffer();
+let serverOffset = 0, stateSequence = 0, lastReceivedSequence = -1, lastStateKey = "", roomUiKey = "", roomsListKey = "";
+let lastFrameTime = 0, accumulator = 0, serveDelay = 0, lastInputStamp = 0;
+let localRods = Array(8).fill(255), localKickUntil = Array(8).fill(0);
+let pendingInputs = [], localTouched = new Set(), acknowledgements = {};
+let lastLocalKickStamp = 0, lastLocalKickRod = 0, receivedKickStamps = {};
+const networkNow = () => Date.now() + serverOffset;
+function resetSync() {
+  snapshots.clear(); lastStateKey = ""; roomUiKey = ""; stateSequence = 0;
+  lastReceivedSequence = -1;
+  pendingInputs = []; localTouched.clear(); acknowledgements = {};
+  lastLocalKickStamp = 0; lastLocalKickRod = 0; receivedKickStamps = {};
+  localRods = Array(8).fill(255); localKickUntil = Array(8).fill(0);
+  lastFrameTime = 0; accumulator = 0; serveDelay = 0;
+}
+function receiveState(state) {
+  if (!state || !Number.isFinite(state.x) || !Number.isFinite(state.y)) return;
+  if (Number.isFinite(state.seq)) {
+    if (state.seq <= lastReceivedSequence) return;
+    lastReceivedSequence = state.seq;
+  }
+  const key = Number.isFinite(state.seq) ? "seq:" + state.seq : JSON.stringify(state);
+  if (key === lastStateKey) return;
+  lastStateKey = key;
+  const normalized = { ...state, rods: readRods(state.rods), kickUntil: state.kickUntil || Array(8).fill(0) };
+  const now = performance.now();
+  const age = Number.isFinite(state.sentAt) ? Math.max(0, networkNow() - state.sentAt) : 0;
+  snapshots.push(normalized, now - Math.min(age, 1000));
+  ball = { x: state.x, y: state.y, vx: state.vx || 0, vy: state.vy || 0 };
+  rods = normalized.rods.slice(); kickUntil = normalized.kickUntil.slice();
+  const ack = state.acks?.[signedInUser.uid] || 0;
+  pendingInputs = pendingInputs.filter(input => input.stamp > ack && networkNow() - input.sentAt < 2500);
+  localRods = rods.slice();
+  pendingInputs.forEach(input => {
+    if (input.action !== "kick") physics.setPosition(localRods, input.rod, input.position);
+  });
+}
+function startViewer() {
+  if (viewerFrame !== null) return;
+  const frame = () => {
+    viewerFrame = null;
+    if (!currentRoom || currentRoom.status !== "playing" || currentRoom.ownerUid === signedInUser?.uid) return;
+    drawField(); viewerFrame = requestAnimationFrame(frame);
+  };
+  viewerFrame = requestAnimationFrame(frame);
+}
 const teamRods = [[0, 1, 3, 5], [7, 6, 4, 2]];
 function readRods(values) {
   if (!Array.isArray(values)) return Array(8).fill(255);
@@ -86,6 +133,7 @@ function playerName() {
 }
 
 function startFirebase() {
+  database.ref(".info/serverTimeOffset").on("value", snapshot => { serverOffset = Number(snapshot.val()) || 0; });
   database.ref(".info/connected").on("value", snapshot => {
     databaseConnected = snapshot.val() === true;
     if (signedInUser && roomsReadable) setConnection(databaseConnected ? "Conectado" : "Sem conexão", databaseConnected);
@@ -110,7 +158,9 @@ function startFirebase() {
         .map(([id, room]) => ({ ...room, id }))
         .filter(room => room.status === "waiting" || room.status === "playing")
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      drawRooms();
+      const key = JSON.stringify(roomsCache.map(({ id, name, ownerName, maxPlayers, status, passwordRequired, players }) =>
+        ({ id, name, ownerName, maxPlayers, status, passwordRequired, players })));
+      if (key !== roomsListKey) { roomsListKey = key; drawRooms(); }
     }, showFirebaseError);
   });
 }
@@ -191,74 +241,67 @@ function watchRoom(id) {
   roomUnsubscribe?.off();
   inputUnsubscribe?.off();
   currentRoomId = id;
+  resetSync();
+  Object.keys(inputStamps).forEach(key => delete inputStamps[key]);
   const ref = roomsRef.child(id);
   roomUnsubscribe = ref;
   const inputs = ref.child("inputs");
   inputUnsubscribe = inputs;
   const readInput = snapshot => {
-    if (currentRoom?.ownerUid !== signedInUser.uid) return;
+    if (currentRoom?.ownerUid !== signedInUser.uid || currentRoom.status !== "playing") return;
     const action = snapshot.val();
     if (!action || inputStamps[snapshot.key] === action.stamp) return;
     inputStamps[snapshot.key] = action.stamp;
     const slot = Number(Object.keys(currentRoom.players || {}).find(key => currentRoom.players[key].uid === snapshot.key));
-    if (Number.isFinite(slot)) applyAction(action.action, slot, action.rod);
+    if (Number.isFinite(slot)) {
+      if (action.action !== "kick") applyAction(action.action, slot, action.rod, action.position);
+      if (Number.isFinite(action.kickStamp) && action.kickStamp > (receivedKickStamps[snapshot.key] || 0)) {
+        receivedKickStamps[snapshot.key] = action.kickStamp;
+        if (networkNow() - action.kickStamp < 1000) applyAction("kick", slot, action.kickRod);
+      } else if (action.action === "kick" && !Number.isFinite(action.kickStamp)) {
+        applyAction("kick", slot, action.rod);
+      }
+      acknowledgements[snapshot.key] = action.stamp;
+    }
   };
   inputs.on("child_added", readInput);
   inputs.on("child_changed", readInput);
   ref.on("value", snapshot => {
     const room = snapshot.val();
-    if (!room) {
-      toast("Esta sala foi encerrada.");
-      backToRooms(false);
-      return;
-    }
+    if (!room) { toast("Esta sala foi encerrada."); backToRooms(false); return; }
     currentRoom = { ...room, id };
-    window.updateArenaPlayers?.(currentRoom);
-    const slot = Number(Object.keys(room.players || {}).find(slot => room.players[slot].uid === signedInUser.uid) ?? 0);
+    const slot = Number(Object.keys(room.players || {}).find(key => room.players[key].uid === signedInUser.uid) ?? 0);
     const slotChanged = slot !== currentSlot;
     currentSlot = slot;
-    document.getElementById("waitingName").textContent = room.name;
-    document.getElementById("waitingFormat").textContent = (room.maxPlayers === 4 ? "Duplas 2 × 2" : "Duelo 1 × 1") + " · criada por " + room.ownerName;
-    document.getElementById("roomCode").textContent = id.slice(-6).toUpperCase();
-    renderSlots();
+    const uiKey = JSON.stringify([room.name, room.ownerUid, room.ownerName, room.maxPlayers, room.status, room.players]);
+    if (uiKey !== roomUiKey) {
+      roomUiKey = uiKey;
+      window.updateArenaPlayers?.(currentRoom);
+      document.getElementById("waitingName").textContent = room.name;
+      document.getElementById("waitingFormat").textContent = (room.maxPlayers === 4 ? "Duplas 2 × 2" : "Duelo 1 × 1") + " · criada por " + room.ownerName;
+      document.getElementById("roomCode").textContent = id.slice(-6).toUpperCase();
+      renderSlots();
+    }
     if (room.status === "playing" || room.status === "finished") {
       if (document.getElementById("gameView").classList.contains("hidden")) {
         document.getElementById("gameRoomName").textContent = room.name;
-        showView("gameView");
-        configureArenaRods(true);
-      } else if (slotChanged) {
-        configureArenaRods(true);
+        showView("gameView"); configureArenaRods(true);
+      } else if (slotChanged) configureArenaRods(true);
+      const host = room.ownerUid === signedInUser.uid;
+      // O host mantém a simulação local e nunca reaplica seus próprios ecos do banco.
+      if (!host || !gameLoopStarted) {
+        blue = room.score?.blue || 0; red = room.score?.red || 0;
+        updateScore();
       }
-      blue = room.score?.blue || 0; red = room.score?.red || 0;
-      updateScore();
-      if (room.state) {
-        ball = { x: room.state.x, y: room.state.y, vx: room.state.vx, vy: room.state.vy };
-        if (room.ownerUid !== signedInUser.uid) {
-          visualTransition = {
-            fromBall: { ...ball }, fromRods: rods.slice(), started: performance.now()
-          };
-          rods = readRods(room.state.rods);
-          kickUntil = room.state.kickUntil || Array(8).fill(0);
-          if (Math.hypot(room.state.x - visualTransition.fromBall.x, room.state.y - visualTransition.fromBall.y) > 180) {
-            visualTransition = null;
-          }
-        }
-        if (room.ownerUid !== signedInUser.uid) drawField();
+      if (!host && room.state) {
+        receiveState(room.state); drawField();
+        if (room.status === "playing") startViewer();
       }
-      if (room.ownerUid !== signedInUser.uid && room.status === "playing" && viewerFrame === null) {
-        const animateViewer = () => {
-          viewerFrame = null;
-          if (!currentRoom || currentRoom.status !== "playing" || currentRoom.ownerUid === signedInUser?.uid) return;
-          drawField();
-          viewerFrame = requestAnimationFrame(animateViewer);
-        };
-        viewerFrame = requestAnimationFrame(animateViewer);
-      }
-      if (room.status === "finished") document.getElementById("gameMessage").textContent = room.result || "Partida encerrada.";
-      if (room.ownerUid === signedInUser.uid && room.status === "playing" && !gameLoopStarted) resetMatch(false);
-    } else if (document.getElementById("lobbyView").classList.contains("hidden")) {
-      showView("lobbyView");
-    }
+      if (room.status === "finished") {
+        document.getElementById("gameMessage").textContent = room.result || "Partida encerrada.";
+        if (host) { gameLoopStarted = false; drawField(); }
+      } else if (host && !gameLoopStarted) resetMatch();
+    } else if (document.getElementById("lobbyView").classList.contains("hidden")) showView("lobbyView");
   }, showFirebaseError);
 }
 
@@ -343,14 +386,18 @@ async function startMatch() {
   if (Object.keys(currentRoom.players || {}).length < currentRoom.maxPlayers) return toast("Aguarde todos os jogadores.");
   window.requestMatchFullscreen();
   try {
-    await roomsRef.child(currentRoomId).update({ status: "playing", startedAt: firebase.database.ServerValue.TIMESTAMP, score: { blue: 0, red: 0 }, state: { x: 450, y: 255, vx: 3.1, vy: 1.7, rods } });
+    resetSync(); rods = Array(8).fill(255); kickUntil = Array(8).fill(0);
+    await roomsRef.child(currentRoomId).update({ status: "playing", startedAt: firebase.database.ServerValue.TIMESTAMP,
+      score: { blue: 0, red: 0 }, state: { x: 450, y: 255, vx: 3.1, vy: 1.7, rods, kickUntil, seq: 0, acks: {},
+        sentAt: firebase.database.ServerValue.TIMESTAMP } });
   } catch (error) { showFirebaseError(error); }
 }
 
 function backToRooms(cancelOwnedWaitingRoom = true) {
+  stopGameKeys();
   if (raf) cancelAnimationFrame(raf);
   if (viewerFrame !== null) cancelAnimationFrame(viewerFrame);
-  viewerFrame = null; visualTransition = null;
+  viewerFrame = null; resetSync();
   raf = null; gameLoopStarted = false;
   const roomToLeave = currentRoom;
   const leavingId = currentRoomId;
@@ -358,6 +405,7 @@ function backToRooms(cancelOwnedWaitingRoom = true) {
     roomsRef.child(currentRoomId).update({ status: "finished", result: "O anfitrião saiu da partida.", finishedAt: firebase.database.ServerValue.TIMESTAMP }).catch(showFirebaseError);
   }
   roomUnsubscribe?.off(); roomUnsubscribe = null;
+  inputUnsubscribe?.off(); inputUnsubscribe = null;
   if (roomToLeave?.ownerUid === signedInUser?.uid && roomToLeave.status === "waiting") {
     if (cancelOwnedWaitingRoom) {
       roomsRef.child(currentRoomId).remove().catch(showFirebaseError);
@@ -387,83 +435,131 @@ function updateScore() {
   document.getElementById("gameMessage").textContent = message;
 }
 function rodForSlot(slot) { return [1, 7, 3, 6][slot] ?? 1; }
-function sendAction(action) {
-  if (!currentRoom || currentRoom.status !== "playing") return;
-  if (currentRoom.ownerUid === signedInUser.uid) applyAction(action, currentSlot, selectedArenaRod);
-  else roomsRef.child(`${currentRoomId}/inputs/${signedInUser.uid}`).set({ action, rod: selectedArenaRod ?? rodForSlot(currentSlot), stamp: Date.now() }).catch(showFirebaseError);
-}
-function applyAction(action, slot, requestedRod = null) {
-  const index = teamRods[slot % 2]?.includes(requestedRod) ? requestedRod : rodForSlot(slot);
-  const table = window.WebTotoTable;
-  const limit = ((table.field.bottom - table.field.top) / table.rods[index].count / 2 - 24) * 510 / 620;
-  if (action === "up") rods[index] = Math.max(255 - limit, rods[index] - 24);
-  if (action === "down") rods[index] = Math.min(255 + limit, rods[index] + 24);
-  if (action === "kick") {
-    kickUntil[index] = Date.now() + 220;
-    ball.vx = ball.x < 450 ? Math.abs(ball.vx) + 1.2 : -Math.abs(ball.vx) - 1.2;
-    ball.vy += (Math.random() - .5) * 3;
+function sendAction(action, position = null, index = selectedArenaRod ?? rodForSlot(currentSlot)) {
+  if (!currentRoom || currentRoom.status !== "playing" || !teamRods[currentSlot % 2].includes(index)) return;
+  if (currentRoom.ownerUid === signedInUser.uid) {
+    applyAction(action, currentSlot, index, position); drawField(); return;
   }
-  if (currentRoom?.ownerUid === signedInUser?.uid) drawField();
+  const base = localRods[index];
+  if (action !== "kick") {
+    const next = Number.isFinite(position) ? position : base + (action === "up" ? -12 : 12);
+    physics.setPosition(localRods, index, next);
+    if (localRods[index] === base) return;
+    position = localRods[index]; localTouched.add(index);
+  } else localKickUntil[index] = networkNow() + 220;
+  const stamp = lastInputStamp = Math.max(Math.floor(networkNow()), lastInputStamp + 1);
+  if (action === "kick") { lastLocalKickStamp = stamp; lastLocalKickRod = index; }
+  const input = { action, rod: index, stamp };
+  if (lastLocalKickStamp) { input.kickStamp = lastLocalKickStamp; input.kickRod = lastLocalKickRod; }
+  if (action !== "kick") input.position = position;
+  pendingInputs.push({ ...input, sentAt: networkNow() });
+  if (pendingInputs.length > 200) pendingInputs.shift();
+  roomsRef.child(`${currentRoomId}/inputs/${signedInUser.uid}`).set(input).catch(showFirebaseError);
+  drawField();
+}
+window.moveArenaRod = (index, position) => {
+  if (!Number.isFinite(position)) return;
+  const values = currentRoom?.ownerUid === signedInUser?.uid ? rods : localRods;
+  sendAction(position < values[index] ? "up" : "down", position, index);
+};
+window.getArenaRodPosition = index => {
+  const values = currentRoom?.ownerUid === signedInUser?.uid ? rods : localRods;
+  return values[index];
+};
+function applyAction(action, slot, requestedRod = null, position = null) {
+  if (!["up", "down", "kick"].includes(action)) return;
+  const index = teamRods[slot % 2]?.includes(requestedRod) ? requestedRod : rodForSlot(slot);
+  if (action === "up" || action === "down") {
+    const next = Number.isFinite(position) ? position : rods[index] + (action === "up" ? -12 : 12);
+    physics.setPosition(rods, index, next);
+  } else kickUntil[index] = networkNow() + 220;
+}
+const heldGameKeys = new Map();
+function stopGameKeys() {
+  heldGameKeys.forEach(timer => clearInterval(timer));
+  heldGameKeys.clear();
 }
 function keyGame(event) {
   if (document.getElementById("gameView").classList.contains("hidden")) return;
+  if (document.querySelector("dialog[open]")) return;
   const key = event.key.toLowerCase();
   const action = key === "w" || key === "arrowup" ? "up" : key === "s" || key === "arrowdown" ? "down" : key === " " ? "kick" : null;
-  if (action) { event.preventDefault(); sendAction(action); }
+  if (action) {
+    event.preventDefault();
+    if (event.repeat || heldGameKeys.has(key)) return;
+    sendAction(action);
+    if (action !== "kick") heldGameKeys.set(key, setInterval(() => {
+      if (!currentRoom || currentRoom.status !== "playing") return stopGameKeys();
+      sendAction(action);
+    }, 50));
+  }
   if (["1", "2", "3", "4"].includes(key)) selectArenaRod(teamRods[currentSlot % 2][Number(key) - 1]);
   if (key === "escape") backToRooms();
 }
 
 function drawField() {
-  let displayBall = ball, displayRods = rods;
-  if (visualTransition) {
-    const progress = Math.min(1, (performance.now() - visualTransition.started) / 180);
-    const mix = (a, b) => a + (b - a) * progress;
-    displayBall = { x: mix(visualTransition.fromBall.x, ball.x), y: mix(visualTransition.fromBall.y, ball.y) };
-    displayRods = rods.map((value, i) => mix(visualTransition.fromRods[i] ?? 255, value));
-    if (progress === 1) visualTransition = null;
-  }
+  const guest = currentRoom && currentRoom.ownerUid !== signedInUser?.uid;
+  const state = guest ? snapshots.sample(performance.now()) : null;
+  const displayBall = state || ball;
+  const displayRods = (state?.rods || rods).slice();
+  if (guest) localTouched.forEach(i => { displayRods[i] = localRods[i]; });
+  const kicks = kickUntil.map((time, i) => Math.max(0, Math.min(.22,
+    (Math.max(time || 0, guest ? localKickUntil[i] : 0) - networkNow()) / 1000)));
   window.WebTotoTable.render(document.getElementById("fieldCanvas"), {
     ball: { x: displayBall.x * 1000 / 900, y: displayBall.y * 620 / 510 },
     offsets: displayRods.map(value => (value - 255) * 620 / 510),
-    kicks: kickUntil.map(time => Math.max(0, Math.min(.22, (time - Date.now()) / 1000))),
-    selected: selectedArenaRod ?? -1, score: [blue, red],
+    kicks, selected: selectedArenaRod ?? -1, score: [blue, red],
     paused: blue >= 5 || red >= 5 || currentRoom?.status === "finished"
   });
 }
 window.sendArenaAction = sendAction;
 window.redrawArenaField = drawField;
-function gameLoop() {
-  if (currentRoom?.ownerUid !== signedInUser.uid || currentRoom?.status !== "playing") { gameLoopStarted = false; drawField(); return; }
-  const W = 900, H = 510;
-  if (blue < 5 && red < 5) {
-    ball.x += ball.vx; ball.y += ball.vy;
-    if (ball.y < 38 || ball.y > H - 38) ball.vy *= -1;
-    if (ball.x < 37 && Math.abs(ball.y - H / 2) < 51) { red++; ball.x = W / 2; ball.y = H / 2; ball.vx = 3; ball.vy = 2; }
-    if (ball.x > W - 37 && Math.abs(ball.y - H / 2) < 51) { blue++; ball.x = W / 2; ball.y = H / 2; ball.vx = -3; ball.vy = -2; }
-    if (ball.x < 42 || ball.x > W - 42) ball.vx *= -1;
-    if (Object.keys(currentRoom.players || {}).length < 2) rods[6] = Math.max(55, Math.min(H - 55, ball.y));
+function gameLoop(time) {
+  if (currentRoom?.ownerUid !== signedInUser?.uid || currentRoom?.status !== "playing") {
+    gameLoopStarted = false; return;
   }
-  drawField(); updateScore();
-  const now = Date.now();
-  if (now - lastStateWrite > 180) {
-    lastStateWrite = now;
-    roomsRef.child(`${currentRoomId}/state`).set({ x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy, rods, kickUntil }).catch(showFirebaseError);
-    if ((blue >= 5 || red >= 5) && currentRoom.status !== "finished") {
-      roomsRef.child(currentRoomId).update({ status: "finished", score: { blue, red }, result: blue >= 5 ? "Azul venceu! 🏆" : "Vermelho venceu! 🏆", finishedAt: firebase.database.ServerValue.TIMESTAMP }).catch(showFirebaseError);
-    } else if (currentRoom.score?.blue !== blue || currentRoom.score?.red !== red) {
-      roomsRef.child(`${currentRoomId}/score`).set({ blue, red }).catch(showFirebaseError);
+  const now = Number.isFinite(time) ? time : performance.now();
+  const elapsed = lastFrameTime ? Math.min(.1, (now - lastFrameTime) / 1000) : 0;
+  lastFrameTime = now; accumulator += elapsed;
+  let scored = false;
+  while (accumulator >= 1 / 60 && blue < 5 && red < 5) {
+    accumulator -= 1 / 60;
+    if (serveDelay > 0) { serveDelay -= 1 / 60; continue; }
+    const goal = physics.step(ball, rods, kickUntil, 1 / 60, networkNow());
+    if (goal !== null) {
+      if (goal === 0) blue++; else red++;
+      ball = { x: 450, y: 255, vx: goal === 0 ? -3.1 : 3.1, vy: (Math.random() - .5) * 3.4 };
+      serveDelay = .75; scored = true;
     }
   }
+  if (scored) updateScore();
+  drawField();
+  if (now - lastStateWrite >= 80 || scored || blue >= 5 || red >= 5) {
+    lastStateWrite = now;
+    const state = { ...ball, serving: serveDelay > 0, rods: rods.slice(), kickUntil: kickUntil.slice(), acks: { ...acknowledgements },
+      seq: ++stateSequence, sentAt: firebase.database.ServerValue.TIMESTAMP };
+    const update = { state };
+    if (scored || blue >= 5 || red >= 5) update.score = { blue, red };
+    if (blue >= 5 || red >= 5) {
+      update.status = "finished"; update.result = blue >= 5 ? "Azul venceu! 🏆" : "Vermelho venceu! 🏆";
+      update.finishedAt = firebase.database.ServerValue.TIMESTAMP;
+    }
+    roomsRef.child(currentRoomId).update(update).catch(showFirebaseError);
+  }
   if (blue < 5 && red < 5) raf = requestAnimationFrame(gameLoop);
+  else { gameLoopStarted = false; raf = null; }
 }
 function resetMatch() {
   blue = currentRoom.score?.blue || 0; red = currentRoom.score?.red || 0;
   const state = currentRoom.state || { x: 450, y: 255, vx: 3.1, vy: 1.7, rods };
-  ball = { x: state.x, y: state.y, vx: state.vx, vy: state.vy }; rods = readRods(state.rods);
-  kickUntil = state.kickUntil || Array(8).fill(0);
+  ball = { x: state.x, y: state.y, vx: state.vx, vy: state.vy };
+  rods = readRods(state.rods); kickUntil = state.kickUntil || Array(8).fill(0);
+  stateSequence = state.seq || 0; acknowledgements = { ...(state.acks || {}) };
+  lastFrameTime = 0; accumulator = 0; lastStateWrite = -Infinity;
   updateScore(); drawField();
-  if (currentRoom.ownerUid === signedInUser.uid && !gameLoopStarted) { gameLoopStarted = true; gameLoop(); }
+  if (currentRoom.ownerUid === signedInUser.uid && !gameLoopStarted) {
+    gameLoopStarted = true; raf = requestAnimationFrame(gameLoop);
+  }
 }
 
 document.getElementById("roomSearch").addEventListener("input", drawRooms);
@@ -471,6 +567,11 @@ document.getElementById("createForm").addEventListener("submit", createRoom);
 document.getElementById("startBtn").onclick = startMatch;
 document.getElementById("demoJoinBtn").style.display = "none";
 document.addEventListener("keydown", keyGame);
+document.addEventListener("keyup", event => {
+  const key = event.key.toLowerCase();
+  if (heldGameKeys.has(key)) { clearInterval(heldGameKeys.get(key)); heldGameKeys.delete(key); }
+});
+window.addEventListener("blur", stopGameKeys);
 Object.assign(window, { startMatch, backToRooms });
 window.joinRoomByCode = async (code, password = null) => {
   if (!signedInUser || !roomsReadable || !databaseConnected) {
