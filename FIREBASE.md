@@ -11,7 +11,17 @@ O login anônimo cria um identificador temporário para cada navegador. As regra
 
 ## Publicação
 
-Para o GitHub Pages, inclua `index.html`, `room-ui.js`, `firebase-client.js`, `training.js`, `training.css`, `match-viewport.js` e `match-viewport.css` no mesmo diretório. O arquivo `database.rules.json` precisa ser publicado nas regras do Firebase para produzir efeito no banco.
+Para o GitHub Pages, publique o conteúdo do projeto no mesmo diretório do `index.html`, incluindo os arquivos JavaScript, CSS e a imagem de fundo. O arquivo `database.rules.json` precisa ser publicado separadamente nas regras do Firebase para produzir efeito no banco.
+
+## Limpeza de salas abandonadas
+
+Publique primeiro `database.rules.json` em **Realtime Database → Regras**. Depois publique a versão atual do site, incluindo `room-presence.js` e `firebase-client.js`.
+
+Cada aba registra sua conexão. Ao desconectar, o Firebase remove esse registro e grava o horário da última saída. Uma sala sem conexões por mais de dois minutos fica elegível para exclusão. A limpeza verifica novamente a sala em uma transação antes de apagar. A sala é ocultada da lista pública enquanto não há jogadores conectados.
+
+Um navegador conectado ao jogo verifica salas expiradas a cada 30 segundos. Se ninguém estiver com o jogo aberto, a exclusão acontece na próxima conexão. Para exclusão em horário fixo sem navegadores ativos, é necessário executar a limpeza em um servidor, por exemplo com uma Cloud Function agendada.
+
+Salas antigas sem registros de conexão e com jogadores cadastrados usam uma tolerância de 24 horas desde a entrada do jogador. Salas antigas sem jogadores podem ser removidas após dois minutos da criação. A limpeza automática de segredos de salas privadas pertencentes a outros usuários exige um backend com privilégios administrativos.
 
 ## Funcionamento da partida
 

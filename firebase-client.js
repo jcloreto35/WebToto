@@ -28,6 +28,8 @@ let currentSlot = 0;
 let roomsReadable = false;
 let databaseConnected = false;
 let connectionKnown = false;
+let presenceRegistration = null, presenceRetryAt = 0;
+let cleanupRooms = {}, cleanupPending = new Set(), lastCleanupAt = 0;
 let authAttempted = false;
 let connectionProblem = "";
 let connectionAction = null;
@@ -47,6 +49,57 @@ let localRods = Array(8).fill(255), localKickUntil = Array(8).fill(0);
 let pendingInputs = [], localTouched = new Set(), acknowledgements = {};
 let lastLocalKickStamp = 0, lastLocalKickRod = 0, receivedKickStamps = {};
 const networkNow = () => Date.now() + serverOffset;
+function ensurePresence(room) {
+  if (!databaseConnected || !signedInUser || !currentRoomId || !["waiting", "playing"].includes(room.status)) return;
+  const slot = Object.keys(room.players || {}).find(key => room.players[key].uid === signedInUser.uid);
+  if (slot === undefined || Date.now() < presenceRetryAt) return;
+  if (presenceRegistration?.roomId === currentRoomId && presenceRegistration.slot === slot) return;
+  const ref = roomsRef.child(`${currentRoomId}/presence/${slot}`);
+  const key = ref.child("connections").push().key;
+  const registration = { roomId: currentRoomId, slot, ref, key, uid: signedInUser.uid, disconnect: ref.onDisconnect() };
+  presenceRegistration = registration;
+  const timestamp = firebase.database.ServerValue.TIMESTAMP;
+  (async () => {
+    // Registrar no servidor antes de anunciar a conexão.
+    await registration.disconnect.update({ uid: registration.uid, lastSeen: timestamp, ["connections/" + key]: null });
+    if (presenceRegistration !== registration) { await registration.disconnect.cancel(); return; }
+    await ref.update({ uid: registration.uid, lastSeen: timestamp, ["connections/" + key]: true });
+  })().catch(error => {
+    if (presenceRegistration === registration) {
+      presenceRegistration = null; presenceRetryAt = Date.now() + 30000;
+      console.warn("Presença da sala:", error);
+    }
+  });
+}
+async function releasePresence() {
+  const registration = presenceRegistration;
+  presenceRegistration = null;
+  if (!registration || !databaseConnected) return null;
+  try {
+    await registration.disconnect.cancel();
+    await registration.ref.update({ uid: registration.uid, lastSeen: firebase.database.ServerValue.TIMESTAMP,
+      ["connections/" + registration.key]: null });
+    return registration;
+  } catch { return null; }
+}
+function sweepExpiredRooms() {
+  if (!databaseConnected || !signedInUser || Date.now() - lastCleanupAt < 30000) return;
+  lastCleanupAt = Date.now();
+  for (const [id, room] of Object.entries(cleanupRooms)) {
+    if (cleanupPending.has(id) || !window.WebTotoPresence.roomExpired(room, networkNow())) continue;
+    cleanupPending.add(id);
+    roomsRef.child(id).transaction(current => {
+      // A transação reavalia a sala se alguém entrar durante a limpeza.
+      if (!window.WebTotoPresence.roomExpired(current, networkNow())) return;
+      return null;
+    }, undefined, false).then(result => {
+      if (result.committed && room.ownerUid === signedInUser?.uid) {
+        database.ref(`roomSecrets/${id}`).remove().catch(() => {});
+      }
+    }).catch(error => console.warn("Limpeza de sala:", error))
+      .finally(() => cleanupPending.delete(id));
+  }
+}
 function resetSync() {
   snapshots.clear(); lastStateKey = ""; roomUiKey = ""; stateSequence = 0;
   lastReceivedSequence = -1;
@@ -135,11 +188,18 @@ function playerName() {
 }
 
 function startFirebase() {
+  setInterval(() => {
+    if (currentRoom) ensurePresence(currentRoom);
+    sweepExpiredRooms();
+  }, 30000);
   database.ref(".info/serverTimeOffset").on("value", snapshot => { serverOffset = Number(snapshot.val()) || 0; });
   database.ref(".info/connected").on("value", snapshot => {
     const connected = snapshot.val();
     connectionKnown = typeof connected === "boolean";
     databaseConnected = connected === true;
+    if (!databaseConnected) presenceRegistration = null;
+    else if (currentRoom) ensurePresence(currentRoom);
+    if (databaseConnected) sweepExpiredRooms();
     if (signedInUser && roomsReadable) setConnection(databaseConnected ? "Conectado" : "Sem conexão", databaseConnected);
     if (currentRoom?.status === "playing") {
       if (databaseConnected) updateScore();
@@ -162,12 +222,14 @@ function startFirebase() {
       window.roomFeedback();
       setConnection(databaseConnected ? "Conectado" : "Sem conexão", databaseConnected);
       const raw = snapshot.val() || {};
+      cleanupRooms = raw;
+      sweepExpiredRooms();
       roomsCache = Object.entries(raw)
         .map(([id, room]) => ({ ...room, id }))
         .filter(room => room.status === "waiting" || room.status === "playing")
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      const key = JSON.stringify(roomsCache.map(({ id, name, ownerName, maxPlayers, status, passwordRequired, players }) =>
-        ({ id, name, ownerName, maxPlayers, status, passwordRequired, players })));
+      const key = JSON.stringify(roomsCache.map(({ id, name, ownerName, maxPlayers, status, passwordRequired, players, presence }) =>
+        ({ id, name, ownerName, maxPlayers, status, passwordRequired, players, presence })));
       if (key !== roomsListKey) { roomsListKey = key; drawRooms(); }
     }, showFirebaseError);
   });
@@ -201,12 +263,19 @@ function drawRooms() {
   const list = document.getElementById("matchList");
   const query = (document.getElementById("roomSearch")?.value || "").toLowerCase();
   list.replaceChildren();
-  const shown = roomsCache.filter(room => (room.name || "").toLowerCase().includes(query) || (room.ownerName || "").toLowerCase().includes(query));
+  const shown = roomsCache.filter(room => {
+    const visible = Object.entries(room.players || {}).some(([slot, player]) =>
+      player.uid === signedInUser?.uid || window.WebTotoPresence.slotOnline(room, slot, networkNow()));
+    return visible && ((room.name || "").toLowerCase().includes(query) || (room.ownerName || "").toLowerCase().includes(query));
+  });
   document.getElementById("empty").style.display = shown.length ? "none" : "block";
   shown.forEach(room => {
-    const players = Object.values(room.players || {});
-    const joined = players.some(player => player.uid === signedInUser?.uid);
-    const available = joined || (room.status === "waiting" && players.length < room.maxPlayers);
+    const players = Object.entries(room.players || {})
+      .filter(([slot]) => window.WebTotoPresence.slotOnline(room, slot, networkNow())).map(([, player]) => player);
+    const joined = Object.values(room.players || {}).some(player => player.uid === signedInUser?.uid);
+    const freeSlot = Array.from({ length: room.maxPlayers - 1 }, (_, i) => i + 1)
+      .some(slot => !room.players?.[slot] || window.WebTotoPresence.slotExpired(room, slot, networkNow()));
+    const available = joined || (room.status === "waiting" && freeSlot);
     list.appendChild(window.buildArenaRoomCard(room, players.length, available, joined, () => joinRoom(room.id)));
   });
 }
@@ -228,7 +297,7 @@ function renderSlots() {
     const group = document.createElement("div"); group.className = "arena-team " + team;
     const title = document.createElement("h3"); title.textContent = side ? "Time Vermelho" : "Time Azul"; group.append(title);
     for (let index = side; index < currentRoom.maxPlayers; index += 2) {
-      const player = members[index];
+      const player = window.WebTotoPresence.slotOnline(currentRoom, index, networkNow()) ? members[index] : null;
       const slot = document.createElement("div"); slot.className = "playerslot " + (!player ? "waiting" : "");
       const avatar = document.createElement("span"); avatar.className = "slotavatar"; avatar.innerHTML = window.makeArenaAvatar(player?.name, team, !!player);
       const copy = document.createElement("div");
@@ -238,7 +307,8 @@ function renderSlots() {
     }
     slots.append(group);
   });
-  const full = Object.keys(members).length >= currentRoom.maxPlayers;
+  const full = Array.from({ length: currentRoom.maxPlayers }, (_, i) => i)
+    .every(i => window.WebTotoPresence.slotOnline(currentRoom, i, networkNow()));
   const start = document.getElementById("startBtn");
   start.style.display = currentRoom.ownerUid === signedInUser.uid ? "" : "none";
   start.disabled = !full || currentRoom.status !== "waiting";
@@ -278,10 +348,11 @@ function watchRoom(id) {
     const room = snapshot.val();
     if (!room) { toast("Esta sala foi encerrada."); backToRooms(false); return; }
     currentRoom = { ...room, id };
+    ensurePresence(currentRoom);
     const slot = Number(Object.keys(room.players || {}).find(key => room.players[key].uid === signedInUser.uid) ?? 0);
     const slotChanged = slot !== currentSlot;
     currentSlot = slot;
-    const uiKey = JSON.stringify([room.name, room.ownerUid, room.ownerName, room.maxPlayers, room.status, room.players]);
+    const uiKey = JSON.stringify([room.name, room.ownerUid, room.ownerName, room.maxPlayers, room.status, room.players, room.presence]);
     if (uiKey !== roomUiKey) {
       roomUiKey = uiKey;
       window.updateArenaPlayers?.(currentRoom);
@@ -373,10 +444,11 @@ async function joinRoom(id, providedPassword = null) {
     } catch { return toast("Senha incorreta."); }
   }
   for (let slot = 1; slot < room.maxPlayers; slot++) {
-    if (room.players?.[slot]) continue;
+    if (room.players?.[slot] && !window.WebTotoPresence.slotExpired(room, slot, networkNow())) continue;
     try {
       const result = await roomsRef.child(`${id}/players/${slot}`).transaction(value => {
-        if (value !== null) return;
+        if (value !== null && (value.uid !== room.players?.[slot]?.uid ||
+            !window.WebTotoPresence.slotExpired(room, slot, networkNow()))) return;
         return { uid: signedInUser.uid, name: playerName(), team: slot % 2 ? "red" : "blue", joinedAt: Date.now() };
       }, undefined, false);
       if (result.committed) {
@@ -391,7 +463,8 @@ async function joinRoom(id, providedPassword = null) {
 
 async function startMatch() {
   if (!currentRoom || currentRoom.ownerUid !== signedInUser.uid) return;
-  if (Object.keys(currentRoom.players || {}).length < currentRoom.maxPlayers) return toast("Aguarde todos os jogadores.");
+  if (!Array.from({ length: currentRoom.maxPlayers }, (_, i) => i)
+    .every(i => window.WebTotoPresence.slotOnline(currentRoom, i, networkNow()))) return toast("Aguarde todos os jogadores.");
   window.requestMatchFullscreen();
   try {
     resetSync(); rods = Array(8).fill(255); kickUntil = Array(8).fill(0);
@@ -403,6 +476,7 @@ async function startMatch() {
 
 function backToRooms(cancelOwnedWaitingRoom = true) {
   stopGameKeys();
+  const presenceRelease = releasePresence();
   if (raf) cancelAnimationFrame(raf);
   if (viewerFrame !== null) cancelAnimationFrame(viewerFrame);
   viewerFrame = null; resetSync();
@@ -420,7 +494,15 @@ function backToRooms(cancelOwnedWaitingRoom = true) {
       database.ref(`roomSecrets/${currentRoomId}`).remove().catch(showFirebaseError);
     }
   } else if (roomToLeave && roomToLeave.ownerUid !== signedInUser?.uid && currentSlot > 0) {
-    roomsRef.child(`${currentRoomId}/players/${currentSlot}`).remove().catch(showFirebaseError);
+    const slot = currentSlot, uid = signedInUser.uid;
+    if (databaseConnected) presenceRelease.then(async registration => {
+      if (registration) {
+        const connections = await registration.ref.child("connections").once("value");
+        if (connections.exists()) return;
+      }
+      await roomsRef.child(`${leavingId}/players/${slot}`).transaction(
+        player => player?.uid === uid ? null : undefined, undefined, false);
+    }).catch(showFirebaseError);
   } else if (roomToLeave?.ownerUid === signedInUser?.uid && roomToLeave.status === "finished") {
     roomsRef.child(currentRoomId).remove().catch(showFirebaseError);
     database.ref(`roomSecrets/${currentRoomId}`).remove().catch(showFirebaseError);
